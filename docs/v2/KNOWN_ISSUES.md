@@ -47,3 +47,9 @@ The same four native X11 interactions passed on the rebuilt AppImage. Menus stay
 The fork’s default branch `master` showed zero required status checks in branch metadata and the ruleset list was empty. The detailed protection endpoint returned 403. Gate A1 requires verification of both desktop jobs before merge. The Android PR job is advisory. No TV, Wear or web PR jobs are configured.
 
 See the [manual smoke plan](SMOKE_CHECKLIST.md) and [screenshot intake](SCREENSHOT_INTAKE.md) for reproducible scenarios and visual evidence limits.
+
+## Fedora retest playback crash
+
+The `1.8.4` Gate A1 AppImage emitted `NoSuchMethodError` for `PlainTooltip-7QI4Sbk` in the shared player's quality badge. The packaged app contains Material3 1.9.0, whose tooltip has a different signature. The shared JVM bytecode used the Material3 1.7.3 signature. ProGuard is disabled. The failing call was reproduced by playing a high-resolution FLAC fixture and hovering its badge in the original AppImage. The fixture uses a clocked Java Sound output device because the Xvfb host has no audio hardware.
+
+The shared JVM target now compiles with Material3 1.9.0 and the desktop ripple dependency. The packaging check compares the actual bytecode call with the methods present in the shipped jar on Linux and Windows. Native Fedora Wayland and a live JioSaavn source upgrade are separate verification cases.
