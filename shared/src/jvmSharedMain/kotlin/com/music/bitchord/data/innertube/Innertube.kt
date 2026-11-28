@@ -22,6 +22,7 @@ import io.ktor.serialization.kotlinx.json.json
 import com.music.bitchord.data.model.LikeStatus
 import com.music.bitchord.data.model.PlaylistMove
 import com.music.bitchord.data.model.PlaylistPrivacy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -372,7 +373,10 @@ object Innertube {
         scopeLock.withLock {
             if (scope != null || cookie != session) return
             runCatching { fetchSessionScope(session) }
-                .onFailure { Log.w(TAG, "could not read the session scope: ${it.message}") }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w(TAG, "could not read the session scope: ${it.message}")
+                }
                 .getOrNull()
                 ?.let { fresh ->
                     // A login/profile switch can happen while the shell is in

@@ -38,6 +38,21 @@ class DesktopPlaylistPinsTest {
     }
 
     @Test
+    fun reordersVisiblePinsWithoutMovingTheHiddenProfileAndPersistsTheOrder() {
+        val first = DesktopPlaylistPin("local", "Local", null, null)
+        val hidden = DesktopPlaylistPin("VLLM", "Brand liked music", null, brand)
+        val last = DesktopPlaylistPin("spotify:playlist:example", "Spotify", null, DesktopPlaylistPinScope.spotify("session"))
+        val pins = DesktopPlaylistPins(persistence)
+        listOf(first, hidden, last).forEach(pins::toggle)
+
+        pins.move(last, -1, personal, last.scope)
+        pins.move(last, -1, personal, last.scope)
+        pins.move(hidden, 1, personal, last.scope)
+
+        assertEquals(listOf(last, hidden, first), DesktopPlaylistPins(persistence).pins.value)
+    }
+
+    @Test
     fun keepsAccountRelativePlaylistPinsSeparateForEachProfile() {
         val personalPin = DesktopPlaylistPin("VLLM", "My liked music", null, personal)
         val brandPin = DesktopPlaylistPin("VLLM", "Brand liked music", null, brand)

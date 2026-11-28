@@ -862,11 +862,22 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     val playlistPinScope = DesktopPlaylistPinScope(activeAccountId, activeProfileId)
     val spotifyPinIdentity = remember { DesktopSpotifyPinIdentity(persistence) }
     var spotifyPinScope by remember(spotifySession) {
-        mutableStateOf(spotifyPinIdentity.connectionScope(spotifyCanvasCookie))
+        mutableStateOf(spotifyPinIdentity.connectionScope(spotifySession.cookie))
     }
     LaunchedEffect(spotifySession, spotifyReloads) {
         val requestedSession = spotifySession
         if (requestedSession.cookie.isBlank()) return@LaunchedEffect
+        // A previous run may have saved the verified binding before it finished
+        // migrating the playlists. Complete that migration even when offline.
+        DesktopSpotifyToken.withCurrent(requestedSession) {
+            val legacy = DesktopPlaylistPinScope.spotify(requestedSession.cookie)
+            val account = spotifyPinIdentity.cached(requestedSession.cookie)
+            if (legacy != null && account != null) {
+                val binding = DesktopSpotifyPinBinding(legacy, account)
+                DesktopPlaylistDownloads.migrateSpotifyOwner(binding)
+                playlistPins.migrateSpotifyScope(binding)
+            }
+        }
         val accountId = DesktopSpotifyLibraryAuth.verifiedAccountId(requestedSession) ?: return@LaunchedEffect
         currentCoroutineContext().ensureActive()
         DesktopSpotifyToken.withCurrent(requestedSession) {
@@ -4999,6 +5010,9 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             }
                         },
                         onUnpinPlaylist = { playlistPins.remove(it.browseId, it.scope) },
+                        onMovePinnedPlaylist = { pin, delta ->
+                            playlistPins.move(pin, delta, playlistPinScope, spotifyPinScope)
+                        },
                         localPlaylists = playlists,
                         openedCollectionId = openedCollection?.browseId
                             ?.takeIf { openedCollectionPinScope == currentPinScope(it) },
@@ -6944,6 +6958,7 @@ private fun DesktopSidebar(
     pinnedPlaylists: List<DesktopPlaylistPin>,
     onOpenPinnedPlaylist: (DesktopPlaylistPin) -> Unit,
     onUnpinPlaylist: (DesktopPlaylistPin) -> Unit,
+    onMovePinnedPlaylist: (DesktopPlaylistPin, Int) -> Unit,
     openedCollectionId: String?,
     accountName: String,
     accountAvatar: String?,
@@ -7115,13 +7130,15 @@ private fun DesktopSidebar(
                         )
                     }
                 }
-                items(pinnedPlaylists, key = { "pin:${it.browseId}" }) { pin ->
+                itemsIndexed(pinnedPlaylists, key = { _, pin -> "pin:${pin.browseId}" }) { index, pin ->
                     DesktopPinnedPlaylistRow(
                         pin = pin,
                         selected = !settingsOpen && openedCollectionId?.removePrefix("VL") == pin.identity.first,
                         collapsed = collapsed,
                         onOpen = { onOpenPinnedPlaylist(pin) },
                         onUnpin = { onUnpinPlaylist(pin) },
+                        onMoveUp = if (index > 0) ({ onMovePinnedPlaylist(pin, -1) }) else null,
+                        onMoveDown = if (index < pinnedPlaylists.lastIndex) ({ onMovePinnedPlaylist(pin, 1) }) else null,
                     )
                 }
                 if (pinnedPlaylists.isNotEmpty() && (collapsed || unpinnedAccountPlaylists.isNotEmpty() || unpinnedLocalPlaylists.isNotEmpty())) {
