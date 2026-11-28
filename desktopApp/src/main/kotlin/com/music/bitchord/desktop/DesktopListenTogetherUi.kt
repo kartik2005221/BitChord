@@ -314,7 +314,7 @@ private fun PartyLanding(
                         serverStatusLine(serverStatus),
                         color = when (serverStatus.health) {
                             DesktopListenTogether.Health.ONLINE -> DesktopSecondary
-                            DesktopListenTogether.Health.CHECKING -> DesktopSecondary
+                            DesktopListenTogether.Health.CHECKING, DesktopListenTogether.Health.UNCHECKED -> DesktopSecondary
                             DesktopListenTogether.Health.OFFLINE -> DesktopDestructive
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -632,6 +632,7 @@ private fun connectionLine(state: DesktopListenTogether.State): String = when {
 }
 
 private fun serverStatusLine(status: DesktopListenTogether.ServerStatus): String = when {
+    status.health == DesktopListenTogether.Health.UNCHECKED -> "Party server has not been tested"
     status.health == DesktopListenTogether.Health.CHECKING -> "Checking the party server…"
     status.health == DesktopListenTogether.Health.OFFLINE -> "Party server is offline"
     status.isFallback -> "Custom server is offline · built-in server online · ${status.latencyMs} ms"

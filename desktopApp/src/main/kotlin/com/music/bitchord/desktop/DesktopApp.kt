@@ -10138,6 +10138,22 @@ private fun DesktopSettingsScreen(
                                         onOpenIntegrations,
                                     )
                                 }
+                                SettingsGroup("Background network requests") {
+                                    val presenceEnabled by DesktopPresence.enabled.collectAsState()
+                                    SettingsToggle(
+                                        "Share open-app count",
+                                        "Send a random installation ID and window status to the BitChord server.",
+                                        presenceEnabled,
+                                        DesktopPresence::setEnabled,
+                                    )
+                                    val partyHealthEnabled by DesktopListenTogether.automaticHealthCheck.collectAsState()
+                                    SettingsToggle(
+                                        "Automatically test the party server",
+                                        "Check the Listen Together server at startup and when its address changes.",
+                                        partyHealthEnabled,
+                                        DesktopListenTogether::setAutomaticHealthCheck,
+                                    )
+                                }
                             }
                             DesktopSettingsSection.APP_UPDATES -> if (updater != null) item(key = section.name) {
                                 SettingsGroup("App Updates") {

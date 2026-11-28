@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,10 +79,10 @@ import java.util.UUID
 internal object DesktopListenTogether {
 
     enum class Connection { OFFLINE, CONNECTING, LIVE }
-    enum class Health { CHECKING, ONLINE, OFFLINE }
+    enum class Health { UNCHECKED, CHECKING, ONLINE, OFFLINE }
 
     data class ServerStatus(
-        val health: Health = Health.CHECKING,
+        val health: Health = Health.UNCHECKED,
         val latencyMs: Long = 0,
         val isFallback: Boolean = false,
     )
@@ -155,40 +156,72 @@ internal object DesktopListenTogether {
     val hasServer: Boolean get() = DEFAULT_SERVER.isNotBlank() || _customServer.value.isNotBlank()
 
     private var socketJob: Job? = null
+    private val _automaticHealthCheck = MutableStateFlow(persistence.boolean(KEY_AUTO_HEALTH, false))
+    val automaticHealthCheck = _automaticHealthCheck.asStateFlow()
     private var healthJob: Job? = null
+    private var automaticProbe = false
     private var session: DefaultClientWebSocketSession? = null
     private var token: String? = null
     @Volatile private var effectiveIdleServerBase: String = DEFAULT_SERVER
     @Volatile private var activePartyServerBase: String? = null
 
+    private data class StaleParty(val code: String, val token: String, val server: String)
+    private var staleParty = readStaleParty()
+
     init {
-        // A process cannot resume the old socket safely, and leaving its token around occupies a
-        // party slot until the server's grace period expires. Android hands that stale slot back
-        // during init; desktop does the same before offering a new room.
+        if (_automaticHealthCheck.value) refreshServerHealth(automatic = true)
+    }
+
+    private fun readStaleParty(): StaleParty? {
         val staleCode = persistence.string(KEY_CODE)
         val staleToken = persistence.string(KEY_TOKEN)
         val staleServer = persistence.string(KEY_ACTIVE_SERVER).ifBlank { defaultHttpBase() }
+        if (staleCode.isBlank() && staleToken.isBlank()) return null
         persistence.saveString(KEY_CODE, "")
         persistence.saveString(KEY_TOKEN, "")
         persistence.saveString(KEY_ACTIVE_SERVER, "")
-        if (staleCode.isNotBlank() && staleToken.isNotBlank()) {
-            scope.launch {
-                runCatching {
-                    http.post("$staleServer/api/parties/$staleCode/leave") {
-                        header("Authorization", "Bearer $staleToken")
-                    }
-                }
-            }
-        }
-        refreshServerHealth()
+        return StaleParty(staleCode, staleToken, staleServer)
+            .takeIf { staleCode.isNotBlank() && staleToken.isNotBlank() && staleServer.isNotBlank() }
     }
 
+    /** Never contact a leftover room until the user explicitly starts or joins another. */
+    private suspend fun leaveStaleParty() {
+        val stale = synchronized(this) { staleParty.also { staleParty = null } } ?: return
+        try {
+            http.post("${stale.server}/api/parties/${stale.code}/leave") {
+                header("Authorization", "Bearer ${stale.token}")
+                timeout { requestTimeoutMillis = CUSTOM_SERVER_TIMEOUT_MS }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The server also expires abandoned memberships.
+        }
+    }
+
+    @Synchronized
+    fun setAutomaticHealthCheck(value: Boolean) {
+        if (_automaticHealthCheck.value == value) return
+        persistence.saveBoolean(KEY_AUTO_HEALTH, value)
+        _automaticHealthCheck.value = value
+        if (value) refreshServerHealth(automatic = true)
+        else if (automaticProbe && healthJob?.isActive == true) {
+            healthJob?.cancel()
+            _serverStatus.value = ServerStatus()
+        }
+    }
+
+    @Synchronized
     fun setCustomServerUrl(value: String): Result<Unit> = runCatching {
         check(!_state.value.inParty) { "Leave the current party before changing servers." }
         val normalized = normalizeServerUrl(value).getOrThrow()
         persistence.saveString(KEY_SERVER, normalized)
         _customServer.value = normalized
-        refreshServerHealth()
+        if (_automaticHealthCheck.value) refreshServerHealth(automatic = true)
+        else {
+            healthJob?.cancel()
+            _serverStatus.value = ServerStatus()
+        }
     }
 
     /** Canonicalises a user-entered server without ever exposing the build's default address. */
@@ -229,8 +262,13 @@ internal object DesktopListenTogether {
             .trimEnd('/')
     }
 
-    fun refreshServerHealth() {
+    fun refreshServerHealth() = refreshServerHealth(automatic = false)
+
+    @Synchronized
+    private fun refreshServerHealth(automatic: Boolean) {
+        if (automatic && !_automaticHealthCheck.value) return
         healthJob?.cancel()
+        automaticProbe = automatic
         _serverStatus.value = ServerStatus(Health.CHECKING)
         healthJob = scope.launch { resolveIdleServer(forceProbe = true) }
     }
@@ -303,6 +341,7 @@ internal object DesktopListenTogether {
                 PartyException("no_server", "Set the party server address first."),
             )
         }
+        leaveStaleParty()
         val primary = resolveIdleServer()
         val first = runCatching { request(who, primary) }
         val attempt = if (
@@ -770,9 +809,11 @@ internal object DesktopListenTogether {
             }
             response.status.isSuccess() && response.bodyAsText().contains(HEALTH_OK)
         }.getOrElse { failure ->
+            if (failure is CancellationException) throw failure
             DesktopTrackLog.log("listen together: health check failed: ${redact(failure.message)}")
             false
         }
+        currentCoroutineContext().ensureActive()
         return online to if (online) (clock.nowMs() - started).coerceAtLeast(0L) else 0L
     }
 
@@ -857,6 +898,7 @@ internal object DesktopListenTogether {
     private const val KEY_TOKEN = "listen_together_token"
     private const val KEY_DEVICE = "listen_together_device"
     private const val KEY_NICKNAME = "listen_together_nickname"
+    private const val KEY_AUTO_HEALTH = "listen_together_auto_health"
     private const val KEY_ACTIVE_SERVER = "listen_together_active_server"
     private const val KEY_KICKED = "listen_together_kicked_until"
     private const val SERVER_PLACEHOLDER = "<party server>"

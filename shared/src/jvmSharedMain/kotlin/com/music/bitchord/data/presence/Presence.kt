@@ -15,6 +15,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -45,8 +46,12 @@ class Presence(
     @Volatile private var announced = false
     @Volatile private var intervalSec = DEFAULT_INTERVAL_SEC
 
+    private val lifetime = SupervisorJob()
+    private val requestLock = Any()
+    private val activeCalls = mutableSetOf<Call>()
+
     init {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        CoroutineScope(lifetime + Dispatchers.IO).launch {
             // collectLatest: a change of state cancels whatever the last one was
             // still doing, so a close cancels the ping loop and a quick reopen
             // cancels a pending close.
@@ -67,6 +72,14 @@ class Presence(
 
     fun setOpen(isOpen: Boolean) {
         open.value = isOpen
+    }
+
+    /** Stops this reporter without a final request, including after consent is withdrawn. */
+    fun stop() {
+        synchronized(requestLock) {
+            lifetime.cancel()
+            activeCalls.forEach(Call::cancel)
+        }
     }
 
     /**
@@ -91,14 +104,19 @@ class Presence(
             put("open", open)
         }.toString().toRequestBody(JSON)
         val request = Request.Builder().url(endpoint).post(body).build()
-        // Set before sending: a ping that times out may still have been counted,
-        // so it still needs a close.
-        if (open) announced = true
+        val call = synchronized(requestLock) {
+            if (!lifetime.isActive) return
+            // A ping that times out may still have been counted and need a close.
+            if (open) announced = true
+            Http.client.newCall(request).also {
+                it.timeout().timeout(timeoutSec, TimeUnit.SECONDS)
+                activeCalls += it
+            }
+        }
         try {
-            val call = Http.client.newCall(request)
-            call.timeout().timeout(timeoutSec, TimeUnit.SECONDS)
             call.execute().use { response ->
                 if (!open) announced = false
+                if (!lifetime.isActive) return
                 if (!response.isSuccessful) {
                     DebugLog.w(TAG, "presence ping refused: HTTP ${response.code}")
                     return
@@ -110,7 +128,9 @@ class Presence(
             }
         } catch (e: Exception) {
             // Offline, or the server is down. The next ping is soon enough.
-            DebugLog.d(TAG, "presence ping failed: ${e.message}")
+            if (lifetime.isActive) DebugLog.d(TAG, "presence ping failed: ${e.message}")
+        } finally {
+            synchronized(requestLock) { activeCalls -= call }
         }
     }
 

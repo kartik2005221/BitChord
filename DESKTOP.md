@@ -84,3 +84,15 @@ gradlew.bat :desktopApp:createDistributable
 
 Pass `-Pbitchord.version=1.2.3` to stamp a version other than the one in
 `desktopApp/build.gradle.kts`; a release build takes it from the tag.
+
+## Optional background requests
+
+Desktop starts with these three automatic requests off on a fresh profile. Existing saved choices for automatic update checks still apply.
+
+| Setting | Request when enabled |
+| --- | --- |
+| Settings → Account & integrations → Share open-app count | An HTTPS `POST` to `https://api.bitchord.kushagrasingh.in/api/presence` sends `id` (a random ID saved for this installation), `platform` (`pc`), and `open` (window visibility). The visible window counts even when minimized. When the window is hidden to the tray or the app quits, it sends a close message if reporting is still enabled. The server directs the heartbeat interval. Account and listening data are absent from this request. Switching off cancels an active request and sends no close message. The old count expires on the server. |
+| Settings → Account & integrations → Automatically test the party server | An HTTP(S) `GET /healthz` goes to the chosen custom Listen Together server, or the built-in address configured for this build. A failed custom check can try the built-in server. This runs at startup, when enabled, and when the server address is saved. It sends no party code, account details, or playback data. |
+| Settings → About → App Updates → Automatically check for updates | An HTTPS `GET` to `https://api.github.com/repos/kartik2005221/BitChord/releases?per_page=100` retrieves public release metadata on startup, at least six hours after the last successful check. It sends the updater user agent and JSON accept header. The app compares your version locally and asks before downloading an update. |
+
+The party server's **Test** button, party preview, create and join, and **Check for Updates** still contact their respective services on request. Creating or joining can also clean up a room left from the previous session. Listen Together connections continue while participating in a room. These settings control the listed requests and leave separately configured services, including Discord Rich Presence, and local updater cleanup available.
