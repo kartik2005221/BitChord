@@ -40,6 +40,8 @@ data class SpotifyTrack(
     val imageUrl: String?,
 )
 
+data class SpotifyTrackListing(val tracks: List<SpotifyTrack>, val complete: Boolean)
+
 object SpotifyLibrary {
     /** The web player's bearer, and its client token when there is one. */
     class Tokens(val bearer: String, val clientToken: String?)
@@ -95,22 +97,38 @@ object SpotifyLibrary {
     suspend fun tracks(
         playlistId: String,
         onPage: (List<SpotifyTrack>) -> Unit = {},
-    ): List<SpotifyTrack> = withContext(Dispatchers.IO) {
+    ): List<SpotifyTrack> = readPlaylistTracks(playlistId, includeUnsupported = false, onPage = onPage).tracks
+
+    /** Report whether the visible tracks came from a full, consistent live listing. */
+    suspend fun trackListing(
+        playlistId: String,
+        onPage: (List<SpotifyTrack>) -> Unit = {},
+    ): SpotifyTrackListing = readPlaylistTracks(playlistId, includeUnsupported = true, onPage = onPage)
+
+    private suspend fun readPlaylistTracks(
+        playlistId: String,
+        includeUnsupported: Boolean,
+        onPage: (List<SpotifyTrack>) -> Unit,
+    ): SpotifyTrackListing = withContext(Dispatchers.IO) {
         val headers = authHeaders()
         val collected = mutableListOf<SpotifyTrack>()
         var offset = 0
+        var expectedTotal: Int? = null
+        var complete = true
         while (true) {
-            val (items, total, raw) = if (playlistId == LIKED_ID) {
-                likedPage(headers, offset)
+            val page = if (playlistId == LIKED_ID) {
+                likedPage(headers, offset, includeUnsupported)
             } else {
-                trackPage(headers, playlistId, offset)
+                trackPage(headers, playlistId, offset, includeUnsupported)
             }
-            collected += items
-            offset += raw
+            complete = complete && page.validAt(offset, expectedTotal)
+            expectedTotal = page.total
+            collected += page.tracks
+            offset += page.rawCount
             onPage(collected.toList())
-            if (raw == 0 || offset >= total) break
+            if (page.rawCount == 0 || offset >= (page.total ?: page.rawCount)) break
         }
-        collected
+        SpotifyTrackListing(collected, complete)
     }
 
     private fun playlistPage(headers: Map<String, String>, offset: Int): Triple<List<SpotifyPlaylist>, Int, Int> {
@@ -138,14 +156,15 @@ object SpotifyLibrary {
         headers: Map<String, String>,
         playlistId: String,
         offset: Int,
-    ): Triple<List<SpotifyTrack>, Int, Int> {
+        includeUnsupported: Boolean,
+    ): SpotifyTrackPage {
         val variables = buildJsonObject {
             put("uri", "spotify:playlist:$playlistId")
             put("offset", offset)
             put("limit", 100)
             put("enableWatchFeedEntrypoint", false)
         }
-        return parseTrackPage(gql("fetchPlaylist", PLAYLIST, variables, headers))
+        return parseTrackPage(gql("fetchPlaylist", PLAYLIST, variables, headers), includeUnsupported)
     }
 
     /**
@@ -165,12 +184,16 @@ object SpotifyLibrary {
         largestSource(root.obj("data")?.obj("playlistV2")?.obj("images"))
     }
 
-    private fun likedPage(headers: Map<String, String>, offset: Int): Triple<List<SpotifyTrack>, Int, Int> {
+    private fun likedPage(
+        headers: Map<String, String>,
+        offset: Int,
+        includeUnsupported: Boolean,
+    ): SpotifyTrackPage {
         val variables = buildJsonObject {
             put("offset", offset)
             put("limit", 100)
         }
-        return parseLikedPage(gql("fetchLibraryTracks", LIKED, variables, headers))
+        return parseLikedPage(gql("fetchLibraryTracks", LIKED, variables, headers), includeUnsupported)
     }
 
     private suspend fun authHeaders(): Map<String, String> {
@@ -242,12 +265,15 @@ internal fun parsePlaylistPage(root: JsonObject): Triple<List<SpotifyPlaylist>, 
 }
 
 /** The tracks kept, the playlist's total, and how many entries the page held before filtering. */
-internal fun parseTrackPage(root: JsonObject): Triple<List<SpotifyTrack>, Int, Int> {
+internal fun parseTrackPage(
+    root: JsonObject,
+    includeUnsupported: Boolean = false,
+): SpotifyTrackPage {
     val content = root.obj("data")?.obj("playlistV2")?.obj("content")
         ?: throw IllegalStateException("Spotify playlist response was empty")
     val rawItems = content.arr("items").orEmpty()
     val items = rawItems.mapNotNull { element ->
-        val data = element.jsonObject.obj("itemV2")?.obj("data") ?: return@mapNotNull null
+        val data = (element as? JsonObject)?.obj("itemV2")?.obj("data") ?: return@mapNotNull null
         val title = data.str("name").orEmpty()
         if (title.isBlank()) return@mapNotNull null
         val uri = data.str("uri") ?: data.str("_uri") ?: return@mapNotNull null
@@ -256,7 +282,7 @@ internal fun parseTrackPage(root: JsonObject): Triple<List<SpotifyTrack>, Int, I
         }.joinToString(", ")
         val album = data.obj("albumOfTrack")
         SpotifyTrack(
-            id = uri.substringAfterLast(":"),
+            id = trackId(uri, includeUnsupported) ?: return@mapNotNull null,
             title = title,
             artist = artist,
             album = album?.str("name"),
@@ -264,23 +290,26 @@ internal fun parseTrackPage(root: JsonObject): Triple<List<SpotifyTrack>, Int, I
             imageUrl = album?.obj("coverArt")?.arr("sources")?.lastUrl(),
         )
     }
-    return Triple(items, content.int("totalCount") ?: rawItems.size, rawItems.size)
+    return SpotifyTrackPage(items, content.int("totalCount"), rawItems.size, content.arr("items") != null)
 }
 
 /** The Liked Songs page: `me.library.tracks`, each entry wrapping the track under `track`. */
-internal fun parseLikedPage(root: JsonObject): Triple<List<SpotifyTrack>, Int, Int> {
+internal fun parseLikedPage(
+    root: JsonObject,
+    includeUnsupported: Boolean = false,
+): SpotifyTrackPage {
     val tracks = root.obj("data")?.obj("me")?.obj("library")?.obj("tracks")
         ?: throw IllegalStateException("Spotify liked songs response was empty")
     val rawItems = tracks.arr("items").orEmpty()
     val items = rawItems.mapNotNull { element ->
-        val wrapper = element.jsonObject.obj("track") ?: return@mapNotNull null
+        val wrapper = (element as? JsonObject)?.obj("track") ?: return@mapNotNull null
         val data = wrapper.obj("data") ?: return@mapNotNull null
         val title = data.str("name").orEmpty()
         if (title.isBlank()) return@mapNotNull null
         val uri = wrapper.str("_uri") ?: data.str("uri") ?: return@mapNotNull null
         val album = data.obj("albumOfTrack")
         SpotifyTrack(
-            id = uri.substringAfterLast(":"),
+            id = trackId(uri, includeUnsupported) ?: return@mapNotNull null,
             title = title,
             artist = data.obj("artists")?.arr("items").orEmpty().mapNotNull { artist ->
                 artist.jsonObject.obj("profile")?.str("name")?.takeIf { it.isNotBlank() }
@@ -290,8 +319,31 @@ internal fun parseLikedPage(root: JsonObject): Triple<List<SpotifyTrack>, Int, I
             imageUrl = album?.obj("coverArt")?.arr("sources")?.lastUrl(),
         )
     }
-    return Triple(items, tracks.int("totalCount") ?: rawItems.size, rawItems.size)
+    return SpotifyTrackPage(items, tracks.int("totalCount"), rawItems.size, tracks.arr("items") != null)
 }
+
+internal data class SpotifyTrackPage(
+    val tracks: List<SpotifyTrack>,
+    val total: Int?,
+    val rawCount: Int,
+    val hasItems: Boolean,
+) {
+    fun validAt(offset: Int, expected: Int?): Boolean =
+        hasItems && tracks.size == rawCount && total != null &&
+            (expected == null || total == expected) && offset <= total &&
+            rawCount <= total - offset && (rawCount > 0 || offset == total)
+}
+
+private fun trackId(uri: String, includeUnsupported: Boolean): String? =
+    if (!includeUnsupported) {
+        uri.substringAfterLast(':')
+    } else {
+        when {
+            uri.startsWith("spotify:track:") -> uri.substringAfterLast(':').takeIf(String::isNotBlank)
+            uri.startsWith("spotify:episode:") || uri.startsWith("spotify:local:") -> uri
+            else -> null
+        }
+    }
 
 /**
  * The widest source of an image's first entry. Spotify lists a playlist's
