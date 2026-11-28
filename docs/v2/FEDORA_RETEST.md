@@ -14,4 +14,12 @@ Low-cost follow-up within the current stack is to measure startup with the built
 
 The Linux watcher compares the kernel card inventory and the full PulseAudio sink output. Its message prints only cards, so two messages can print identical cards when sink state changes. The engine leaves the default device and any still-present selected mixer alone. If a selected mixer disappears or enumeration temporarily returns no match, it falls back to default and schedules reconfiguration. Linux also checks whether a stream needs moving to the selected PulseAudio sink. The pasted log does not identify a mixer reconfiguration or prove physical output continuity.
 
-A private D-Bus session had no owner for `org.mpris.MediaPlayer2.bitchord` before launch. The AppImage then acquired the name and accepted an MPRIS PlayPause call. That smoke had an empty queue and verifies registration and method dispatch. Physical Fedora media keys, and the identity of any process holding the name on the affected Fedora session, remain unverified. On the affected machine, `busctl --user status org.mpris.MediaPlayer2.bitchord` can show the current owner. A competing instance is one possible cause of the registration failure.
+On a private D-Bus session, the first AppImage acquired `org.mpris.MediaPlayer2.bitchord`. Two MPRIS PlayPause calls started clocked decoded playback and then paused it. A second AppImage on the same bus printed the exact registration warning and the first process retained the name. This establishes how a second instance produces the warning. The owner on the affected Fedora session and physical GNOME media keys remain unverified. On that machine, `busctl --user status org.mpris.MediaPlayer2.bitchord` can show the current owner.
+
+## Spotify pins
+
+Four of five user launches logged cancellation during a YouTube Music session lookup. All five later logged a successful YouTube Music scope. Spotify uses a separate verified account binding, so the YouTube log cannot establish which launches showed Spotify pins.
+
+The packaged offline fixture started from a saved Spotify account binding and a legacy pin that had not been migrated. The pin returned, moved to the top through its context menu, and retained that order after a second launch. A fresh unverified cookie stays isolated from previously verified accounts.
+
+Right-click a pin to move it in either sidebar layout. With a pin keyboard-focused, use Alt+Shift+Up or Alt+Shift+Down.
