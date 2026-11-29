@@ -20,8 +20,7 @@ internal enum class DesktopSettingsSection {
     WINDOW_BEHAVIOR,
     LANGUAGE,
     ADVANCED,
-    APP_UPDATES,
-    ABOUT,
+    PRIVACY_UPDATES,
 }
 
 internal enum class DesktopSettingsCategory(
@@ -69,10 +68,10 @@ internal enum class DesktopSettingsCategory(
         DesktopSettingsSection.WINDOW_BEHAVIOR, DesktopSettingsSection.LANGUAGE,
         DesktopSettingsSection.ADVANCED,
     ),
-    ABOUT(
-        DesktopSettingsPage.ABOUT_SETTINGS, "about", "About",
-        "Version, updates and licenses",
-        DesktopSettingsSection.APP_UPDATES, DesktopSettingsSection.ABOUT,
+    PRIVACY_UPDATES(
+        DesktopSettingsPage.PRIVACY_UPDATES_SETTINGS, "privacy_and_updates", "Privacy & updates",
+        "Background network requests and software updates",
+        DesktopSettingsSection.PRIVACY_UPDATES,
     );
 
     val sections = sections.toList()
