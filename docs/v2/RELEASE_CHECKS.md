@@ -23,3 +23,7 @@ The current updater uses a GitHub-provided package digest first and falls back t
 - [ ] Download the newly published manifest and all six beta packages. Verify each filename, byte length and SHA-256 against the downloaded manifest and GitHub's asset digests. Record the workflow run, tag commit, release URL and results.
 
 The release workflow validates version inputs before any build, restricts write permission to publishing, checks all six packages in one workflow run, and refuses to replace an existing release. A branch dispatch stages a draft. Publishing from a hyphenated tag marks the release as a prerelease and excludes it from latest stable. [Release workflow](.github/workflows/release.yml)
+
+## Stable checksum repair
+
+PASS — The November 29 repair changed only the v1.12.1 checksum manifest. All six published packages passed `sha256sum -c` against a freshly fetched manifest, and their GitHub asset IDs were unchanged. The ZIP now lists `dfa98665c74eea84de9ff7dd02f129382b8886e63065fa25f69980559682d5c6`. The immediate workflow re-download returned the previous manifest from the CDN, so the workflow reported failure after the upload. An independent cache-busted verification passed, and v1.12.1 stayed Latest. [Repair run](https://github.com/kartik2005221/BitChord/actions/runs/46283097521)
