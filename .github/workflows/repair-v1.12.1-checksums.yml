@@ -1,0 +1,100 @@
+name: Repair v1.12.1 checksums
+
+on:
+  push:
+    branches: [ops/v1.12.1-checksum-repair]
+    paths: [.github/workflows/repair-v1.12.1-checksums.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: repair-v1.12.1-checksums
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.repository == 'kartik2005221/BitChord'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify the published assets and update only their checksum manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.12.1
+          release_id=452704254
+          manifest_id=792394800
+          original_manifest_hash=e15e3fc201956b8899e8d58d23e0fb11eb3aa9da2b7726670b4649cda1e347cd
+          origin="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          work=$(mktemp -d)
+          cd "$work"
+          cat > audited-assets.tsv <<'ASSETS'
+          BitChord-1.12.1-linux-amd64.deb	792394805	328750442	sha256:5aa30246773a1a927282c07dfe690e013dedf7bab413eaac0fd05179b3bfc531
+          BitChord-1.12.1-linux-x86_64.AppImage	792394798	345487864	sha256:f7f85f82ee20360610a3d9b729504ee09bc84329a1c058d281671675fc7d2517
+          BitChord-1.12.1-linux-x86_64.rpm	792394802	351850727	sha256:075726448ed46cd2382afe5370a415d7329e2b9ffdf82527e3d6571e093925bb
+          BitChord-1.12.1-windows-x64-portable.zip	771860857	338608530	sha256:dfa98665c74eea84de9ff7dd02f129382b8886e63065fa25f69980559682d5c6
+          BitChord-1.12.1-windows-x64-setup.exe	792394803	341526068	sha256:d3e217d3019f615d00bb5296b3e9daa2caa04042179bbce9db2ccea079b79c18
+          BitChord-1.12.1-windows-x64.msi	792394807	341471748	sha256:2fb6fe275f8f63f40e00e5dce69e779180f0fdf521fbed1b6adb62cca716ceb2
+          ASSETS
+
+          inspect_stable() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+            jq -e --arg tag "$tag" --argjson id "$release_id" \
+              '.tag_name == $tag and .id == $id and (.draft | not) and (.prerelease | not)
+              and (.immutable | not)' release.json > /dev/null
+            jq -r '.assets | sort_by(.name)[] | select(.name != "SHA256SUMS")
+              | [.name, .id, .size, .digest] | @tsv' release.json > current-assets.tsv
+            diff -u audited-assets.tsv current-assets.tsv
+          }
+
+          check_original_manifest() {
+            jq -e --argjson id "$manifest_id" --arg digest "sha256:$original_manifest_hash" \
+              '[.assets[] | select(.name == "SHA256SUMS")]
+              | length == 1 and .[0].id == $id and .[0].digest == $digest' release.json > /dev/null
+          }
+
+          inspect_stable
+          check_original_manifest
+          mkdir original
+          curl -fsSL --retry 3 -o original/SHA256SUMS "$origin/SHA256SUMS"
+          printf '%s  %s\n' "$original_manifest_hash" original/SHA256SUMS | sha256sum --check
+
+          while IFS=$'\t' read -r name asset_id size digest; do
+            curl -fsSL --retry 3 -o "$name" "$origin/$name"
+            test "$(stat -c %s "$name")" = "$size"
+            printf '%s  %s\n' "${digest#sha256:}" "$name" | sha256sum --check
+          done < audited-assets.tsv
+          sha256sum -- BitChord-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+          # Preserve the stable manifest format and require a single changed line.
+          portable=BitChord-1.12.1-windows-x64-portable.zip
+          portable_digest=$(awk -v name="$portable" '$2 == name {print $1}' SHA256SUMS)
+          awk -v name="$portable" -v digest="$portable_digest" \
+            '$2 == name { $0 = digest "  " name; matched++ } { print } END { if (matched != 1) exit 1 }' \
+            original/SHA256SUMS > expected
+          cmp expected SHA256SUMS
+
+          inspect_stable
+          check_original_manifest
+          if ! gh release upload "$tag" SHA256SUMS --clobber; then
+            # Restore the previous manifest only if it was removed and no replacement exists.
+            inspect_stable
+            if jq -e '[.assets[] | select(.name == "SHA256SUMS")] | length == 0' release.json > /dev/null; then
+              gh release upload "$tag" original/SHA256SUMS
+            fi
+            exit 1
+          fi
+
+          inspect_stable
+          repaired_hash=$(sha256sum SHA256SUMS | cut -d ' ' -f 1)
+          jq -e --arg digest "sha256:$repaired_hash" \
+            '[.assets[] | select(.name == "SHA256SUMS")]
+            | length == 1 and .[0].digest == $digest' release.json > /dev/null
+          curl -fsSL --retry 3 -o downloaded-SHA256SUMS "$origin/SHA256SUMS"
+          cmp downloaded-SHA256SUMS SHA256SUMS
+          sha256sum --check downloaded-SHA256SUMS
+          printf 'Verified all six unchanged v1.12.1 packages. New SHA256SUMS: `%s`\n' "$repaired_hash" >> "$GITHUB_STEP_SUMMARY"
