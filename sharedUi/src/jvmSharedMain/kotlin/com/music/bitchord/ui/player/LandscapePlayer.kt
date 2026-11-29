@@ -61,14 +61,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
-import coil3.request.ImageRequest
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.icons.BitChordIcons
 import com.music.bitchord.data.canvas.CanvasArtwork
@@ -281,9 +277,7 @@ internal fun LandscapePlayerLayout(
  */
 @Composable
 internal fun LandscapeArtwork(
-    artRequest: ImageRequest,
-    artLoaded: Boolean,
-    onArtState: (AsyncImagePainter.State) -> Unit,
+    art: PlayerArtwork,
     canvas: CanvasArtwork?,
     canvasRendered: Boolean,
     isPlaying: Boolean,
@@ -300,6 +294,7 @@ internal fun LandscapeArtwork(
     shadowFraction: () -> Float = { 1f },
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    val artLoaded = art.loaded
     val casts = artLoaded || canvasRendered
     // The privacy mode blurs the still and leaves it at that — the sleeve's own
     // empty-state note behind it finishes the look the rows use.
@@ -336,11 +331,8 @@ internal fun LandscapeArtwork(
                     modifier = Modifier.fillMaxSize(0.36f),
                 )
             }
-            AsyncImage(
-                model = artRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onState = onArtState,
+            PlayerSleeveImage(
+                art = art,
                 // Not drawn under a clip that got there first — see the
                 // portrait sleeve's note on TextureView stacking order.
                 modifier = Modifier

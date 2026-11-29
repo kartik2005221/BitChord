@@ -128,7 +128,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -147,7 +146,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.music.bitchord.ui.components.ExplicitBadge
 import com.music.bitchord.ui.components.thenIf
 import com.music.bitchord.ui.theme.HideStatusBar
@@ -838,7 +836,7 @@ fun NowPlayingScreen(
         } else it
     }
     // Whether the picture has a frame on screen; the still frame shows until then.
-    var videoRendered by remember(song.videoId) { mutableStateOf(false) }
+    var videoRendered by remember(song.videoId, desktopVideo && blurredCovers) { mutableStateOf(false) }
     // The picture's shape, read only at layout (see the sleeve's card rect), so
     // a new aspect re-lays the sleeve out without recomposing the player.
     val videoAspectState = PlayerPlatform.host.musicVideoAspect.collectAsStateWithLifecycle()
@@ -859,7 +857,7 @@ fun NowPlayingScreen(
     // snapping open mid-loop. A different clip resets them with itself.
     val canvasRenderedState = remember(canvas?.url) { mutableStateOf(false) }
     var canvasRendered by canvasRenderedState
-    var canvasFrame by remember(canvas?.url) { mutableStateOf<ImageBitmap?>(null) }
+    var canvasFrame by remember(canvas?.url, PlayerPlatform.host.musicVideoFullscreen != null && blurredCovers) { mutableStateOf<ImageBitmap?>(null) }
     // Spotify's phone presentation starts with the full control deck over its
     // video. It leaves on a Canvas tap, or after the optional idle timeout.
     var spotifyCanvasControlsOpen by remember(canvas?.url) { mutableStateOf(true) }
@@ -1287,7 +1285,7 @@ fun NowPlayingScreen(
     // had and never re-emits, so the `onState` that is the sole writer here
     // never fires again. Keyed on the cover there is nothing to reset: the
     // bitmap really is still loaded, so the state stays true.
-    val art = rememberPlayerArtwork(remoteArt)
+    val art = rememberPlayerArtwork(song, remoteArt, blurredCovers)
     // Sticky, unlike [PlayerArtwork.loaded]: the banner is the shape of the player rather
     // than a property of the track in it. Waiting on each new cover would
     // collapse the banner into a card and blow it back out on every skip —
@@ -1658,12 +1656,17 @@ fun NowPlayingScreen(
     // Opening lyrics/queue, and rotating into or out of landscape, therefore
     // reuse the same tiny pre-blurred bitmap instead of running a screen-sized
     // effect.
-    val fullArtworkBlurImage = rememberFullArtworkBlurImage(
-        imageUrl = remoteArt,
-        artPx = ART_PX,
-        prepare = landscape || tabletArtworkBackdrop || lyricsOpen || queueOpen ||
-            playerPrewarmStage >= 1,
-    )
+    val fullArtworkBlurImage = key(
+        if (art.usesFullSizeStill) song.queueEntryId ?: song.videoId else null,
+        art.usesFullSizeStill && blurredCovers,
+    ) {
+        rememberFullArtworkBlurImage(
+            imageUrl = remoteArt.takeUnless { art.usesFullSizeStill && blurredCovers },
+            artPx = ART_PX,
+            prepare = landscape || tabletArtworkBackdrop || lyricsOpen || queueOpen ||
+                playerPrewarmStage >= 1,
+        )
+    }
     // One movable Image node, not two backdrop call sites. Compose carries it
     // between the portrait and landscape players; only the cached bitmap
     // changes when the artwork preparation above completes for another song.
@@ -1864,7 +1867,7 @@ fun NowPlayingScreen(
                     caption = if (hideSongStatus) "" else playbackOriginText(song, playedBy),
                     onOpenCaption = openPlaybackOrigin,
                     video = {
-                        if (!videoRendered) VideoLoadingBackdrop(Modifier.fillMaxSize())
+                        if (!videoRendered || blurredCovers) DesktopVideoStill(art, blurredCovers, privacyRadius)
                         MusicVideoSurface(song.videoId, Modifier.fillMaxSize(), fit = true,
                             onRenderedChanged = { videoRendered = it })
                         DesktopVideoQualityControl(onClick = { showVideoQuality = true },
@@ -1914,8 +1917,10 @@ fun NowPlayingScreen(
                     desktop = desktopVideo,
                     song = song,
                     isPlaying = isPlaying,
-                    artRequest = art.request,
-                    rendered = videoRendered,
+                    still = if (art.usesFullSizeStill) {
+                        { DesktopVideoStill(art, blurredCovers, privacyRadius) }
+                    } else null,
+                    rendered = videoRendered && (!art.usesFullSizeStill || !blurredCovers),
                     onRenderedChanged = { videoRendered = it },
                     onExitFullscreen = {
                         if (desktopVideoFullscreen != null) PlayerPlatform.host.setMusicVideoFullscreen(false)
@@ -2034,9 +2039,7 @@ fun NowPlayingScreen(
                     },
                     artwork = { artworkModifier ->
                         LandscapeArtwork(
-                            artRequest = art.request,
-                            artLoaded = art.loaded,
-                            onArtState = art::onState,
+                            art = art,
                             canvas = canvas,
                             canvasRendered = canvasRendered,
                             isPlaying = isPlaying,
@@ -3225,27 +3228,8 @@ fun NowPlayingScreen(
                                     )
                                 }
                             }
-                            AsyncImage(
-                                // Decode at the sleeve's *expanded* size, always.
-                                // Coil otherwise sizes the decode to however large
-                                // this is when the request goes out — and changing
-                                // track from the queue does that while the sleeve is
-                                // collapsed to a thumbnail, leaving a thumbnail-sized
-                                // bitmap to be blown back up when the queue closes.
-                                // Skipping tracks with the transport keeps it sharp
-                                // only because the sleeve happens to be full size at
-                                // that moment.
-                                //
-                                // Asked for at the source's own size rather than the
-                                // sleeve's: the banner is taller than the card is
-                                // wide, and the one bitmap has to serve both shapes
-                                // with nothing to upscale between them.
-                                model = art.request,
-                                contentDescription = null,
-                                // Video thumbnails are 16:9; letterboxing them inside
-                                // the square sleeve looks like a broken frame.
-                                contentScale = ContentScale.Crop,
-                                onState = art::onState,
+                            PlayerSleeveImage(
+                                art = art,
                                 // TextureView-backed canvas frames can arrive
                                 // before Coil has decoded the sleeve. Alpha alone
                                 // doesn't hide this layer for that window: a
@@ -3397,12 +3381,11 @@ fun NowPlayingScreen(
                                 ) {
                                     // Black with a spinner under the picture until
                                     // its first frame lands.
-                                    if (!videoRendered) {
-                                        VideoLoadingBackdrop(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(10.dp)),
-                                        )
+                                    if (!videoRendered || art.usesFullSizeStill && blurredCovers) {
+                                        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) {
+                                            if (art.usesFullSizeStill) DesktopVideoStill(art, blurredCovers, privacyRadius)
+                                            else VideoLoadingBackdrop(Modifier.fillMaxSize())
+                                        }
                                     }
                                     MusicVideoSurface(
                                         videoId = song.videoId,

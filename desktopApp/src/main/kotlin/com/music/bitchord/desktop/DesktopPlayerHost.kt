@@ -26,6 +26,7 @@ import com.music.bitchord.ui.player.OutputFormatUi
 import com.music.bitchord.ui.player.PartyUi
 import com.music.bitchord.ui.player.PlayerHost
 import com.music.bitchord.ui.player.PlayerSettingsSource
+import com.music.bitchord.ui.player.PlayerStillSource
 import com.music.bitchord.ui.player.SystemVolume
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +90,9 @@ internal object DesktopPlayerHost : PlayerHost {
     // Local files carry their art on the row already; there is no remote store to ask.
     @Composable
     override fun rememberRemoteArtworkUrl(song: Song?): String? = song?.thumbnailUrl
+
+    override fun playerStillSources(song: Song, artworkUrl: String?, size: Int): List<PlayerStillSource> =
+        desktopPlayerStillSources(song, artworkUrl, size)
 
     /** The player's volume, 0..1, as the window holds it. */
     val volumeLevel = MutableStateFlow(1f)
