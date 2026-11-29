@@ -73,7 +73,10 @@ class DesktopSidebarPinsUiTest {
                         DesktopDestination.SPOTIFY -> "Spotify"
                         else -> "Library"
                     }
-                    val sectionRow = if (collapsed) onNodeWithContentDescription(title) else onNodeWithText(title)
+                    // Other tests can leave a download count in the section’s label.
+                    val hasCount = sectionValue == DesktopDestination.DOWNLOADS
+                    val sectionRow = if (collapsed) onNodeWithContentDescription(title, substring = hasCount)
+                    else onNodeWithText(title, substring = hasCount)
                     sectionRow.assertIsSelected()
                     row.assertIsNotSelected()
                     row.performMouseInput { click() }
