@@ -29,12 +29,18 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.screens.SearchScreen
 import org.junit.Rule
 import org.junit.Test
+import kotlin.test.BeforeTest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /** Exercise pointer dispatch and focus transfer; a semantics-only click bypasses both. */
 class DesktopSearchPointerTest {
     @get:Rule val compose = createComposeRule()
+
+    @BeforeTest
+    fun installHost() {
+        com.music.bitchord.ui.player.PlayerPlatform.install(DesktopPlayerHost)
+    }
 
     @Test fun `typeahead plays selected song on mouse release`() = clickResult(false)
 
