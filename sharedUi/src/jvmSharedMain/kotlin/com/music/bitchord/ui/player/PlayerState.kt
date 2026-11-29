@@ -202,7 +202,7 @@ internal fun rememberPlayerArtwork(song: Song, remoteArt: String?, hidden: Boole
             PlayerArtwork(null, context, usesFullSizeStill = true)
         }
         LaunchedEffect(art, sources) {
-            val image = loadPlayerStill(sources) { source ->
+            val image = loadPlayerStill(sources, ImageBitmap::width) { source ->
                 val request = ImageRequest.Builder(context)
                     .data(source.url)
                     .size(ART_PX)
@@ -232,16 +232,17 @@ internal fun rememberPlayerArtwork(song: Song, remoteArt: String?, hidden: Boole
     return art
 }
 
-internal suspend fun loadPlayerStill(
+internal suspend fun <T> loadPlayerStill(
     sources: List<PlayerStillSource>,
-    load: suspend (PlayerStillSource) -> ImageBitmap?,
-): ImageBitmap? {
+    width: (T) -> Int,
+    load: suspend (PlayerStillSource) -> T?,
+): T? {
     if (sources.isEmpty()) return null
     repeat(ART_RETRIES + 1) { attempt ->
         if (attempt > 0) delay(ART_RETRY_DELAY_MS)
         for (source in sources) {
-            val bitmap = load(source)
-            if (bitmap != null && bitmap.width >= source.minimumWidth) return bitmap
+            val still = load(source)
+            if (still != null && width(still) >= source.minimumWidth) return still
         }
     }
     return null
