@@ -35,3 +35,9 @@ Proposal, source links, sequencing and validation details are in the [port matri
 The maintainer approved the menu, Replay, reorder, Spotify pins and download-count corrections. The retest also includes Thumbs down, the inline mini-player quality indicator and Part A item 15 for player quick-add.
 
 **Gate 1 docked player prototypes.** Show one dock aligned to the sidebar's right edge and a second spanning beneath the sidebar. Reserve the measured dock height in either layout, including with the queue open. Compare track, seek, transport, Like, quick-add, queue and volume in the bar. Compare shuffle, repeat, output, PiP and additional track actions in the overflow at narrow widths.
+
+## Sidebar selection and pin reordering
+
+A collection opened from a sidebar pin selects that pin alone. A collection opened inside a section keeps that section selected. The route history keeps the origin alongside the collection so Back and Alt+Right restore the same selection, including visits to the same playlist through different routes. Settings takes precedence while it is open.
+
+Pins accept a primary-button vertical drag after 6 dp, with a line at the intended drop edge. A plain click opens the pin. Both sidebar layouts keep the context menu and Alt+Shift+Up/Down as alternatives. A move saves the visible order and preserves the slots of pins belonging to hidden profiles.
