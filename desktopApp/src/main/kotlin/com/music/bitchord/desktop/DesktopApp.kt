@@ -151,6 +151,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -265,19 +266,13 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -5796,7 +5791,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                 DesktopSettingsPage.LYRICS_SETTINGS,
                                 DesktopSettingsPage.LIBRARY_SETTINGS,
                                 DesktopSettingsPage.DESKTOP_SETTINGS,
-                                DesktopSettingsPage.ABOUT_SETTINGS,
+                                DesktopSettingsPage.PRIVACY_UPDATES_SETTINGS,
                                 -> DesktopSettingsScreen(
                                     updater = updater,
                                     category = DesktopSettingsCategory.forPage(settingsPage),
@@ -10185,7 +10180,9 @@ private fun DesktopSettingsScreen(
                                         onOpenIntegrations,
                                     )
                                 }
-                                SettingsGroup("Background network requests") {
+                            }
+                            DesktopSettingsSection.PRIVACY_UPDATES -> item(key = section.name) {
+                                SettingsGroup(DesktopSettingsCategory.PRIVACY_UPDATES.title) {
                                     val presenceEnabled by DesktopPresence.enabled.collectAsState()
                                     SettingsToggle(
                                         "Share open-app count",
@@ -10200,12 +10197,21 @@ private fun DesktopSettingsScreen(
                                         partyHealthEnabled,
                                         DesktopListenTogether::setAutomaticHealthCheck,
                                     )
-                                }
-                            }
-                            DesktopSettingsSection.APP_UPDATES -> if (updater != null) item(key = section.name) {
-                                SettingsGroup("App Updates") {
-                                    if (settingsRowVisible("App Updates", "version stable preview automatic check download")) {
-                                        DesktopUpdateSettings(updater)
+                                    if (updater != null) {
+                                        val automaticChecks by updater.autoCheck.collectAsState()
+                                        SettingsToggle(
+                                            "Automatically check for updates",
+                                            "Ask GitHub for available releases at startup.",
+                                            automaticChecks,
+                                            updater::setAuto,
+                                        )
+                                        SettingsNavigationRow("Open updater logs", "Open the folder containing update diagnostics", updater::showLogs)
+                                    }
+                                    SettingsNavigationRow("Official releases", "Browse BitChord releases on GitHub") {
+                                        DesktopExternalLinks.open("https://github.com/${DesktopUpdateChecker.REPOSITORY}/releases")
+                                    }
+                                    if (updater != null && settingsRowVisible("Updater status", "Current version and last successful update check")) {
+                                        DesktopUpdateStatus(updater)
                                     }
                                 }
                             }
@@ -10219,10 +10225,16 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.ABOUT -> item(key = section.name) {
-                                if (settingsRowVisible(DesktopStrings["about", "About"], "Version GitHub Developer Discord Licenses")) {
-                                    DesktopSettingsFooter(onLicenses = onOpenLicenses)
-                                }
+                        }
+                    }
+                    if (category == null) {
+                        item(key = "settings-footer") {
+                            if (settingsRowVisible(
+                                    "BitChord",
+                                    "Check for updates version GitHub Developer Discord Licenses YouTube Music Backend",
+                                )
+                            ) {
+                                DesktopSettingsFooter(updater, onOpenLicenses)
                             }
                         }
                     }
@@ -10259,46 +10271,7 @@ private fun desktopSettingsCategoryIcon(category: DesktopSettingsCategory): Imag
     DesktopSettingsCategory.LYRICS -> BitChordIcons.Lyrics
     DesktopSettingsCategory.LIBRARY -> Icons.Rounded.Folder
     DesktopSettingsCategory.DESKTOP -> Icons.Rounded.Settings
-    DesktopSettingsCategory.ABOUT -> Icons.Rounded.Info
-}
-
-/** The centered About footer, matching the Android-style version wordmark. */
-@Composable
-private fun DesktopSettingsFooter(onLicenses: () -> Unit) {
-    val version = remember { System.getProperty("bitchord.version") ?: "1.9.1" }
-    val linkStyles = TextLinkStyles(
-        style = SpanStyle(color = DesktopAccent, textDecoration = TextDecoration.Underline),
-    )
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        DesktopAboutVersionTitle(version = version, color = DesktopForeground)
-        Text(
-            text = buildAnnotatedString {
-                withLink(LinkAnnotation.Url("https://github.com/kartik2005221/BitChord", linkStyles)) {
-                    append("GitHub")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Url("https://github.com/kartik2005221", linkStyles)) {
-                    append("Developer")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Url("https://discord.gg/pDdKfrdHY6", linkStyles)) {
-                    append("Discord")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Clickable("licenses", linkStyles) { onLicenses() }) {
-                    append("Licenses")
-                }
-                append("\n~YouTube Music Backend")
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = DesktopSecondary,
-            textAlign = TextAlign.Center,
-        )
-    }
+    DesktopSettingsCategory.PRIVACY_UPDATES -> Icons.Rounded.Security
 }
 
 /** Everything this build is assembled from, and the terms each part came under. A page of Settings. */

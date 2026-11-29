@@ -31,6 +31,15 @@ class DesktopSettingsCategoriesTest {
     }
 
     @Test
+    fun privacyAndUpdatesReplacesAboutAndReturnsToSettings() {
+        val privacy = DesktopSettingsCategory.PRIVACY_UPDATES
+        val main = DesktopSettingsPage.MAIN
+        assertEquals("Privacy & updates", privacy.fallbackTitle)
+        assertEquals(listOf(DesktopSettingsSection.PRIVACY_UPDATES), privacy.sections)
+        assertEquals(main, settingsParentForBack(privacy.page, listOf(main)))
+    }
+
+    @Test
     fun backingOutOfAnAudioOutputVisitRestoresItsCategoryBeforeTheIndex() {
         val main = DesktopSettingsPage.MAIN
         val audio = DesktopSettingsCategory.AUDIO.page

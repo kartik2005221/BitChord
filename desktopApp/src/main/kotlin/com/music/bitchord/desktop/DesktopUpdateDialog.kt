@@ -22,32 +22,21 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun DesktopUpdateSettings(service: DesktopUpdateService) {
+internal fun DesktopUpdateStatus(service: DesktopUpdateService) {
     val state by service.state.collectAsState()
-    val auto by service.autoCheck.collectAsState()
     val checked by service.lastCheck.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Current version: ${DesktopUpdateChecker.currentVersion}")
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Automatically check for updates")
-                Text("Ask GitHub for available releases at startup.", style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(auto, service::setAuto)
+        if (checked > 0) {
+            val date = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+            Text("Last successful check: " + date.format(Instant.ofEpochMilli(checked)), style = MaterialTheme.typography.bodySmall)
         }
-        if (checked > 0) Text("Last successful check: " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(checked)), style = MaterialTheme.typography.bodySmall)
         Text(updateStatus(state), style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { service.check() }, enabled = state.phase !in setOf(UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING, UpdatePhase.INSTALLING)) { Text("Check for Updates") }
-            if (state.release != null) Button(onClick = { service.dialog.value = true }) { Text("View update") }
-        }
-        Row {
-            TextButton(onClick = service::showLogs) { Text("Open updater logs") }
-            TextButton(onClick = { DesktopExternalLinks.open("https://github.com/${DesktopUpdateChecker.REPOSITORY}/releases") }) { Text("Official releases") }
+        if (state.release != null) {
+            TextButton(onClick = { service.dialog.value = true }) { Text("View update") }
         }
     }
 }
-
 
 /**
  * Update availability has the same centered card, logo, headline and rounded
