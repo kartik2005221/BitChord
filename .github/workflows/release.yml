@@ -7,20 +7,56 @@ on:
       version:
         description: "Release version (e.g. 1.8.2); creates a draft release after successful builds"
         required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.version || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Validate release version
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" == tag ]]; then
+            version="${REF_NAME#v}"
+            [[ "$REF_NAME" == "v$version" ]]
+          else
+            version="$INPUT_VERSION"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Release version must be MAJOR.MINOR.PATCH with an optional fourth segment and optional prerelease suffix"
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          printf 'build=%s\ntag=v%s\nprerelease=%s\n' "$version" "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+
   linux:
     name: Linux · AppImage, deb, rpm
+    needs: version
+    env:
+      BUILD_VERSION: ${{ needs.version.outputs.build }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -29,14 +65,6 @@ jobs:
           distribution: 'temurin'
 
       - uses: gradle/actions/setup-gradle@v4
-
-      - name: Work out the version
-        id: version
-        run: |
-          version="${{ inputs.version }}"
-          [ -n "$version" ] || version="${GITHUB_REF_NAME#v}"
-          echo "value=$version" >> "$GITHUB_OUTPUT"
-          echo "Building $version"
 
       - name: Write local.properties
         env:
@@ -58,12 +86,12 @@ jobs:
       - run: chmod +x gradlew
 
       - name: Tests
-        run: ./gradlew :shared:jvmTest :desktopApp:test -Pbitchord.version=${{ steps.version.outputs.value }}
+        run: xvfb-run -a ./gradlew :shared:jvmTest :sharedUi:jvmTest :desktopApp:test "-Pbitchord.version=$BUILD_VERSION"
 
       - name: Build deb, rpm and the app image
         run: |
           ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable \
-            -Pbitchord.version=${{ steps.version.outputs.value }}
+            "-Pbitchord.version=$BUILD_VERSION"
 
       - name: The analyser and models are in the jar
         run: |
@@ -75,19 +103,17 @@ jobs:
         run: |
           desktopApp/packaging/appimage.sh \
             desktopApp/build/compose/binaries/main/app/BitChord \
-            dist/BitChord-${{ steps.version.outputs.value }}-linux-x86_64.AppImage \
+            "dist/BitChord-$BUILD_VERSION-linux-x86_64.AppImage" \
             "$PWD/appimagetool.AppImage"
 
       - name: Real AppImage GUI relaunch and recovery
-        env:
-          BUILD_VERSION: ${{ steps.version.outputs.value }}
         run: |
           xvfb-run -a python3 desktopApp/packaging/tests/appimage-relaunch.py \
             "dist/BitChord-$BUILD_VERSION-linux-x86_64.AppImage" --output "$RUNNER_TEMP/updater-appimage"
 
       - name: Collect
         run: |
-          v=${{ steps.version.outputs.value }}
+          v="$BUILD_VERSION"
           mkdir -p dist
           cp desktopApp/build/compose/binaries/main/deb/*.deb "dist/BitChord-$v-linux-amd64.deb"
           cp desktopApp/build/compose/binaries/main/rpm/*.rpm "dist/BitChord-$v-linux-x86_64.rpm"
@@ -110,9 +136,14 @@ jobs:
 
   windows:
     name: Windows · installer, msi, portable
+    needs: version
+    env:
+      BUILD_VERSION: ${{ needs.version.outputs.build }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -133,15 +164,6 @@ jobs:
       - name: CMake version
         run: cmake --version
 
-      - name: Work out the version
-        id: version
-        shell: bash
-        run: |
-          version="${{ inputs.version }}"
-          [ -n "$version" ] || version="${GITHUB_REF_NAME#v}"
-          echo "value=$version" >> "$GITHUB_OUTPUT"
-          echo "Building $version"
-
       - name: Write local.properties
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
@@ -153,11 +175,11 @@ jobs:
           printf 'LASTFM_SECRET=%s\n' "$LASTFM_SECRET" >> local.properties
 
       - name: Tests
-        run: .\gradlew.bat :shared:jvmTest :desktopApp:test "-Pbitchord.version=${{ steps.version.outputs.value }}"
+        run: .\gradlew.bat :shared:jvmTest :sharedUi:jvmTest :desktopApp:test "-Pbitchord.version=$env:BUILD_VERSION"
 
       - name: Build MSI and application image
         run: |
-          .\gradlew.bat :desktopApp:packageMsi :desktopApp:createDistributable "-Pbitchord.version=${{ steps.version.outputs.value }}"
+          .\gradlew.bat :desktopApp:packageMsi :desktopApp:createDistributable "-Pbitchord.version=$env:BUILD_VERSION"
 
       - name: Verify Automix native runtime and packaged models
         shell: pwsh
@@ -175,7 +197,7 @@ jobs:
       - name: Collect
         shell: pwsh
         run: |
-          $v = "${{ steps.version.outputs.value }}"
+          $v = $env:BUILD_VERSION
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item desktopApp/build/compose/binaries/main/msi/*.msi "dist/BitChord-$v-windows-x64.msi"
           ./desktopApp/packaging/windows/create-setup.ps1 -Msi "dist/BitChord-$v-windows-x64.msi" -Output "dist/BitChord-$v-windows-x64-setup.exe"
@@ -197,8 +219,6 @@ jobs:
 
       - name: Validate Windows updater helper and actual artifacts
         shell: pwsh
-        env:
-          BUILD_VERSION: ${{ steps.version.outputs.value }}
         run: ./desktopApp/packaging/tests/windows-updater-checks.ps1 -Artifacts dist -Version $env:BUILD_VERSION
 
       - uses: actions/upload-artifact@v4
@@ -208,29 +228,17 @@ jobs:
 
   release:
     name: Publish
-    needs: [linux, windows]
-    if: ${{ always() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    needs: [version, linux, windows]
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      BUILD_VERSION: ${{ needs.version.outputs.build }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Validate release version
-        shell: bash
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$REF_TYPE" = "tag" ]; then
-            version="${REF_NAME#v}"
-          else
-            version="$INPUT_VERSION"
-          fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-            echo "::error::Release version must be MAJOR.MINOR.PATCH with an optional fourth segment and optional prerelease suffix"
-            exit 1
-          fi
-          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
@@ -242,12 +250,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          v="${RELEASE_TAG#v}"
+          cd dist
+          packages=()
           for suffix in windows-x64-setup.exe windows-x64.msi windows-x64-portable.zip linux-x86_64.AppImage linux-amd64.deb linux-x86_64.rpm; do
-            test -s "dist/BitChord-$v-$suffix"
+            package="BitChord-$BUILD_VERSION-$suffix"
+            test -f "$package"
+            test -s "$package"
+            packages+=("$package")
           done
-          (cd dist && rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
-          if [[ "$v" == *-* ]]; then echo 'IS_PRERELEASE=true' >> "$GITHUB_ENV"; else echo 'IS_PRERELEASE=false' >> "$GITHUB_ENV"; fi
+          shopt -s dotglob
+          artifacts=(*)
+          if [[ "${#artifacts[@]}" != "${#packages[@]}" ]]; then
+            echo "::error::Expected exactly the six desktop release packages"
+            exit 1
+          fi
+          sha256sum -- "${packages[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
 
       - name: Select release notes
         shell: bash
@@ -261,14 +279,26 @@ jobs:
           fi
           echo "RELEASE_NOTES_PATH=$RUNNER_TEMP/release-notes.md" >> "$GITHUB_ENV"
 
+      - name: Refuse to replace an existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -es --arg tag "$RELEASE_TAG" 'all(.[][]; .tag_name != $tag)'
+
       - name: Publish the release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           name: BitChord ${{ env.RELEASE_TAG }}
           draft: ${{ github.ref_type != 'tag' }}
-          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ (github.ref_type != 'tag' || needs.version.outputs.prerelease == 'true') && 'false' || 'true' }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
           body_path: ${{ env.RELEASE_NOTES_PATH }}
           files: dist/*
         env:
