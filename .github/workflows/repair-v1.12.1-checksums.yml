@@ -80,11 +80,11 @@ jobs:
 
           inspect_stable
           check_original_manifest
-          if ! gh release upload "$tag" SHA256SUMS --clobber; then
+          if ! gh release upload --repo "$GITHUB_REPOSITORY" "$tag" SHA256SUMS --clobber; then
             # Restore the previous manifest only if it was removed and no replacement exists.
             inspect_stable
             if jq -e '[.assets[] | select(.name == "SHA256SUMS")] | length == 0' release.json > /dev/null; then
-              gh release upload "$tag" original/SHA256SUMS
+              gh release upload --repo "$GITHUB_REPOSITORY" "$tag" original/SHA256SUMS
             fi
             exit 1
           fi
