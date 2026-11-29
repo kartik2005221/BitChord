@@ -39,7 +39,7 @@ jobs:
       - name: Set up X11 for native window tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb python3-pil
+          sudo apt-get install -y xvfb python3-pil tesseract-ocr
 
       # Regression coverage for the packaging failure: the app may use a descriptive
       # test label, but native installer metadata must remain a valid numeric version.
@@ -60,6 +60,11 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x800x24' /usr/bin/python3 desktopApp/packaging/tests/linux-menu-smoke.py \
             desktopApp/build/compose/binaries/main/app/BitChord/bin/BitChord --output "$RUNNER_TEMP/bit-chord-menu-smoke"
 
+      - name: Linux packaged sidebar mouse and navigation smoke
+        run: |
+          OMP_THREAD_LIMIT=1 xvfb-run -a -s '-screen 0 1280x800x24' /usr/bin/python3 desktopApp/packaging/tests/linux-sidebar-pointer-smoke.py \
+            desktopApp/build/compose/binaries/main/app/BitChord/bin/BitChord --output "$RUNNER_TEMP/bit-chord-sidebar-smoke"
+
       - name: Upload collection menu evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -69,6 +74,8 @@ jobs:
             ${{ runner.temp }}/bit-chord-menu-smoke/*.png
             ${{ runner.temp }}/bit-chord-menu-smoke/results.json
             ${{ runner.temp }}/bit-chord-menu-smoke/app.log
+            ${{ runner.temp }}/bit-chord-sidebar-smoke/**/*.png
+            ${{ runner.temp }}/bit-chord-sidebar-smoke/results.json
           if-no-files-found: ignore
 
       - name: Linux packaged AutoMix JNI and model regression
