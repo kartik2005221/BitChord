@@ -28,18 +28,26 @@ internal class DesktopUpdateService(
     val canAutoInstall = DesktopUpdateInstaller.canInstall(installation)
     val state = MutableStateFlow(DesktopUpdateState())
     val dialog = MutableStateFlow(false)
-    val autoCheck = MutableStateFlow(persistence.boolean("updates_auto", true))
+    val autoCheck = MutableStateFlow(persistence.boolean("updates_auto", false))
     // Stable is the only user-facing channel. Ignore any persisted Preview choice from older builds.
     val channel = MutableStateFlow(DesktopUpdateChecker.Channel.STABLE)
     val lastCheck = MutableStateFlow(persistence.string("updates_last_success").toLongOrNull() ?: 0)
     private var job: Job? = null
     private var generation = 0L
+    private var automaticCheckRunning = false
     private val preferenceWrites = Mutex()
     @Volatile private var dismissedVersion = persistence.string("updates_dismissed")
     private val busy get() = state.value.phase in setOf(UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING, UpdatePhase.INSTALLING)
 
     private fun persist(write: () -> Unit) { scope.launch(Dispatchers.IO) { preferenceWrites.withLock { write() } } }
-    fun setAuto(value: Boolean) { autoCheck.value = value; persist { persistence.saveBoolean("updates_auto", autoCheck.value) } }
+    @Synchronized fun setAuto(value: Boolean) {
+        autoCheck.value = value
+        persist { persistence.saveBoolean("updates_auto", autoCheck.value) }
+        if (!value && automaticCheckRunning && state.value.phase == UpdatePhase.CHECKING) {
+            cancel()
+            state.value = DesktopUpdateState()
+        }
+    }
 
     @Synchronized fun setChannel(value: DesktopUpdateChecker.Channel) {
         if (channel.value == value || state.value.phase == UpdatePhase.INSTALLING) return
@@ -88,9 +96,10 @@ internal class DesktopUpdateService(
     }
 
     @Synchronized fun check(force: Boolean = true) {
-        if (busy) return
+        if (busy || !force && !autoCheck.value) return
         if (!force && System.currentTimeMillis() - lastCheck.value < 6 * 60 * 60 * 1000) return
         val requestedChannel = channel.value
+        automaticCheckRunning = !force
         begin(DesktopUpdateState(UpdatePhase.CHECKING)) { request ->
             cleanCache()
             val release = discover(requestedChannel, installation)

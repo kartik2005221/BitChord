@@ -76,6 +76,18 @@ class PresenceTest {
     }
 
     @Test
+    fun stoppingSendsNoCloseOrLaterPing() {
+        val presence = Presence(PresencePlatform.Pc, id, server.url("/api/presence").toString())
+        presence.setOpen(true)
+        assertEquals(true, nextPing()!!.isOpen())
+        presence.stop()
+        presence.setOpen(false)
+        presence.setOpen(true)
+        presence.closeBlocking()
+        assertNull(nextPing(timeoutSec = 3))
+    }
+
+    @Test
     fun closeBlockingSendsOnTheCallingThread() {
         val presence = Presence(PresencePlatform.Pc, id, server.url("/api/presence").toString())
         presence.setOpen(true)

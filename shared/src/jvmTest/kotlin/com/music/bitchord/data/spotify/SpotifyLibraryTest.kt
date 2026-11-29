@@ -4,6 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class SpotifyLibraryTest {
@@ -43,13 +45,34 @@ class SpotifyLibraryTest {
             ]}}}}
             """.trimIndent(),
         ).jsonObject
-        val track = parseTrackPage(root).first.single()
+        val track = parseTrackPage(root).tracks.single()
         assertEquals("t1", track.id)
         assertEquals("Song", track.title)
         assertEquals("Artist", track.artist)
         assertEquals("Album", track.album)
         assertEquals(180000, track.durationMs)
         assertEquals("https://img", track.imageUrl)
+    }
+
+    @Test
+    fun authoritativeListingRequiresAnExplicitCountAndCompleteRows() {
+        fun page(content: String) =
+            json.parseToJsonElement("""{"data":{"playlistV2":{"content":{$content}}}}""").jsonObject
+
+        val empty = parseTrackPage(page(""""totalCount":0,"items":[]"""))
+        assertTrue(empty.validAt(0, null))
+        assertFalse(parseTrackPage(page(""""items":[]""")).validAt(0, null))
+        assertFalse(parseTrackPage(page(""""totalCount":1,"items":[{}]""")).validAt(0, null))
+        assertFalse(empty.validAt(50, 75))
+
+        val local = parseTrackPage(
+            page(""""totalCount":1,"items":[{"itemV2":{"data":{"name":"Local","uri":"spotify:local:A:B:C:180"}}}]"""),
+            includeUnsupported = true,
+        )
+        assertEquals("spotify:local:A:B:C:180", local.tracks.single().id)
+        assertTrue(local.validAt(0, null))
+        assertTrue(local.copy(total = 75).validAt(74, 75))
+        assertFalse(local.copy(total = 75).validAt(75, 75))
     }
 
     @Test
