@@ -7,10 +7,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,10 +42,17 @@ class DesktopSearchPointerTest {
 
     @Test fun `outside press dismisses suggestions and still activates landing`() = clickResult(false, outside = true)
 
-    private fun clickResult(transferFocus: Boolean, outside: Boolean = false) {
+    @Test fun `secondary click opens song actions without playing or dismissing suggestions`() =
+        clickResult(false, openMenu = true)
+
+    @Test fun `Shift F10 opens song actions for a focused live result`() =
+        clickResult(true, openMenu = true)
+
+    private fun clickResult(transferFocus: Boolean, outside: Boolean = false, openMenu: Boolean = false) {
         val session = DesktopSearchSession<SearchResult>()
         val song = Song(videoId = "selected", title = "Selected song", artist = "Artist", thumbnailUrl = null, fromAutoplay = false)
         val played = mutableListOf<Song>()
+        val opened = mutableListOf<Song>()
         var landingClicks = 0
         var outsidePresses = 0
         session.edit("sel")
@@ -80,6 +92,7 @@ class DesktopSearchPointerTest {
                     onHistoryClick = {},
                     onHistoryRemove = {},
                     onHistoryClear = {},
+                    onTypeaheadLongPress = { opened += it },
                     contentPadding = PaddingValues(0.dp),
                     topPadding = 0.dp,
                     searchField = { requester ->
@@ -103,6 +116,21 @@ class DesktopSearchPointerTest {
                     },
                 )
             }
+        }
+        if (openMenu) {
+            val row = compose.onNodeWithText(song.title)
+            if (transferFocus) {
+                row.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+                row.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F10) } }
+            } else {
+                row.performMouseInput { click(button = MouseButton.Secondary) }
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(song), opened)
+                assertEquals(emptyList(), played)
+            }
+            row.assertExists()
+            return
         }
         if (outside) {
             compose.onNodeWithTag("landing").performMouseInput {

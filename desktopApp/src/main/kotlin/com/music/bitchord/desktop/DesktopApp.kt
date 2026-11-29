@@ -3079,7 +3079,11 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     }
 
     fun runPageSearch(refresh: Boolean) {
-        val typedHit = searchTypeahead.takeUnless { refresh }?.firstNotNullOfOrNull { row ->
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
+        if (searchSession.bindAccount(searchAccount)) {
+            searchTypeahead = emptyList()
+        }
+        val typedHit = searchTypeahead.takeUnless { refresh || searchFilter.requiresAuth }?.firstNotNullOfOrNull { row ->
             when (row) {
                 is SearchResult.TopTrack -> row.song
                 is SearchResult.Track -> row.song
@@ -3100,12 +3104,14 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         if (!refresh) searchScrollReset++
         searchJob = scope.launch {
             try {
+                if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@launch
                 val result = DesktopMusicSources.search(request.query, request.filter)
                 currentCoroutineContext().ensureActive()
+                if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@launch
                 result.fold(
                     onSuccess = { rows ->
                         if (searchSession.complete(request, rows)) {
-                            if (!refresh && typedHit == null) rows.firstNotNullOfOrNull { row ->
+                            if (!refresh && !request.filter.requiresAuth && typedHit == null) rows.firstNotNullOfOrNull { row ->
                                 when (row) {
                                     is SearchResult.TopTrack -> row.song
                                     is SearchResult.Track -> row.song
@@ -3119,23 +3125,37 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                searchSession.fail(request, failure.message ?: "Search failed")
+                if (searchAccount == DesktopYouTubeAuth.sessionGeneration) {
+                    searchSession.fail(request, failure.message ?: "Search failed")
+                }
             }
         }
     }
 
+    val searchSessionAccount by DesktopYouTubeAuth.sessionGenerations.collectAsState()
+    LaunchedEffect(searchSessionAccount) {
+        if (searchSession.bindAccount(searchSessionAccount)) {
+            searchJob?.cancel()
+            searchSuggestions = emptyList()
+            searchTypeahead = emptyList()
+            if (overlays.quickSearch) quickSearchState.retry()
+        }
+    }
+
     /** The typeahead, one request behind the keystrokes rather than one per. */
-    LaunchedEffect(query, searchTyping, searchRequestGeneration) {
-        if (!searchTyping || query.isBlank()) {
+    LaunchedEffect(query, searchTyping, searchRequestGeneration, searchFilter, searchSessionAccount) {
+        if (!searchTyping || query.isBlank() || searchFilter.requiresAuth) {
             searchSuggestions = emptyList()
             return@LaunchedEffect
         }
         val requestedQuery = query
         val requestedGeneration = searchRequestGeneration
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
         delay(SUGGESTION_DEBOUNCE_MS)
         if (!searchTyping || query != requestedQuery) return@LaunchedEffect
         val response = DesktopSearchClient.searchSuggestions(requestedQuery)
         currentCoroutineContext().ensureActive()
+        if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@LaunchedEffect
         response
             .onSuccess { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchSuggestions = it }
             .onFailure { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchSuggestions = emptyList() }
@@ -3143,17 +3163,19 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
 
     // Its own pass, on its own delay: a search costs far more than a completion, so it waits for a
     // longer pause in the typing rather than riding the same one.
-    LaunchedEffect(query, searchTyping, searchRequestGeneration) {
-        if (!searchTyping || query.isBlank()) {
+    LaunchedEffect(query, searchTyping, searchRequestGeneration, searchFilter, searchSessionAccount) {
+        if (!searchTyping || query.isBlank() || searchFilter.requiresAuth) {
             searchTypeahead = emptyList()
             return@LaunchedEffect
         }
         val requestedQuery = query
         val requestedGeneration = searchRequestGeneration
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
         delay(TYPEAHEAD_MEDIA_DEBOUNCE_MS)
         if (!searchTyping || query != requestedQuery) return@LaunchedEffect
         val response = DesktopSearchClient.searchTypeahead(requestedQuery)
         currentCoroutineContext().ensureActive()
+        if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@LaunchedEffect
         response
             .onSuccess { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchTypeahead = it.take(TYPEAHEAD_MEDIA_LIMIT) }
             .onFailure { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchTypeahead = emptyList() }
@@ -3210,6 +3232,16 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             }
         }
         if (!keepOpen) dismissQuickSearch()
+    }
+
+    fun openQuickSearchSongMenu(result: SearchResult) {
+        if (!overlays.quickSearch || !quickSearchState.canPlay(result)) return
+        val song = when (result) {
+            is SearchResult.Track -> result.song
+            is SearchResult.TopTrack -> result.song
+            is SearchResult.Browse -> return
+        }
+        openMenu(song)
     }
 
     fun openQuickSearchInFullSearch(term: String) {
@@ -4812,7 +4844,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 hasFloatingPlayer = !oldTopPlayerEnabled,
                 homePanelOverlay = homePanelOverlaysFeed,
                 menuPortal = menuPortal,
-                onMenuClosed = { runCatching { shortcutRootFocusRequester.requestFocus() } },
+                onMenuClosed = {
+                    val focus = if (overlays.quickSearch) quickSearchFocusRequester else shortcutRootFocusRequester
+                    runCatching { focus.requestFocus() }
+                },
                 // Only Replay dresses itself; everywhere else the chrome sits on the plain surface.
                 backdrop = { transparentBase ->
                     Box(Modifier.fillMaxSize().then(
@@ -4846,6 +4881,13 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             shift = event.isShiftPressed,
                             pressed = pressed,
                         )
+
+                        if (menuPortal.entry.value != null) {
+                            // The in-window menu owns keys while open, just as the old focusable
+                            // Popup did. Keep dispatcher release bookkeeping in sync.
+                            if (!pressed) shortcutDispatcher.release(shortcutKey.keyCode)
+                            return@onPreviewKeyEvent false
+                        }
 
                         // Quick Search owns navigation and play/dismiss keys, while ordinary
                         // editing goes to its field. Its pending releases are drained even after a
@@ -4883,6 +4925,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                         }
                                     }
                                 }
+                                DesktopQuickSearchKeyAction.OPEN_SONG_MENU ->
+                                    quickSearchState.selected()?.let(::openQuickSearchSongMenu)
                                 DesktopQuickSearchKeyAction.DISMISS -> dismissQuickSearch()
                                 DesktopQuickSearchKeyAction.FOCUS_QUERY -> runCatching { quickSearchFocusRequester.requestFocus() }
                                 else -> Unit
@@ -4893,13 +4937,6 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             // The opening Ctrl+K was captured by the normal dispatcher.
                             return@onPreviewKeyEvent !pressed && shortcutDispatcher.release(shortcutKey.keyCode)
                         }
-                        if (menuPortal.entry.value != null) {
-                            // The in-window menu owns keys while open, just as the old focusable
-                            // Popup did. Keep dispatcher release bookkeeping in sync.
-                            if (!pressed) shortcutDispatcher.release(shortcutKey.keyCode)
-                            return@onPreviewKeyEvent false
-                        }
-
                         // Release bookkeeping before looking at the current focus/modal state.
                         // Focus can move between key-down and key-up (Ctrl+K is the obvious case).
                         if (!pressed) {
@@ -5653,6 +5690,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             controller = quickSearchState,
                             focusRequester = quickSearchFocusRequester,
                             onSelect = { selectQuickSearchResult(it, keepOpen = false) },
+                            onSongMenu = ::openQuickSearchSongMenu,
                             onSearchAll = ::openQuickSearchInFullSearch,
                             onDismiss = ::dismissQuickSearch,
                         )
@@ -6279,13 +6317,17 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             query = query,
                             onQueryChange = ::editQuery,
                             filter = searchFilter,
+                            availableFilters = SearchFilter.entries,
                             // The playing row's indicator, as the phone passes it: the engine's
                             // live state, not the selection a track change publishes behind it.
                             currentSong = playback.song,
                             isPlaying = playback.isPlaying,
                             onFilterChange = {
-                                searchFilter = it
-                                if (query.isNotBlank()) search()
+                                if (searchFilter != it) {
+                                    searchFilter = it
+                                    searchTypeahead = emptyList()
+                                    if (query.isNotBlank()) search()
+                                }
                             },
                             results = when {
                                 searchLoading -> UiState.Loading

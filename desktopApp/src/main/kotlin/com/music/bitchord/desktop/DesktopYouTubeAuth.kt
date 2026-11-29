@@ -4,6 +4,8 @@ import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.StreamResolver
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Who this app is acting as when it talks to YouTube, and how it proves it. */
 internal object DesktopYouTubeAuth {
@@ -32,6 +34,9 @@ internal object DesktopYouTubeAuth {
     var sessionGeneration: Long = 0L
         private set
 
+    private val sessionChanges = MutableStateFlow(0L)
+    val sessionGenerations = sessionChanges.asStateFlow()
+
     /** Whether requests will be made as somebody rather than as nobody. */
     val isSignedIn: Boolean get() = session != null
 
@@ -49,6 +54,7 @@ internal object DesktopYouTubeAuth {
         Innertube.selectChannel(value?.pageId, value?.dataSyncId, value?.authUser)
         // A new session means a new player config and PoToken binding, as on the phone.
         StreamResolver.onSessionChanged()
+        sessionChanges.value = sessionGeneration
         DesktopTrackLog.log(
             if (value == null) {
                 "youtube: signed out; requests are anonymous again"

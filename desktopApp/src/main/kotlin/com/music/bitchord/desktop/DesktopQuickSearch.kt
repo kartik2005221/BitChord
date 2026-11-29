@@ -63,6 +63,7 @@ import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.components.ArtworkHoverMode
+import com.music.bitchord.ui.components.contextClick
 import com.music.bitchord.ui.icons.BitChordIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -97,6 +98,7 @@ internal fun DesktopQuickSearch(
     controller: DesktopQuickSearchState<SearchResult>,
     focusRequester: FocusRequester,
     onSelect: (SearchResult) -> Unit,
+    onSongMenu: (SearchResult) -> Unit,
     onSearchAll: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -206,6 +208,7 @@ internal fun DesktopQuickSearch(
                                         active = state.selectedIndex == index,
                                         onHover = { controller.hover(index) },
                                         onSelect = { if (controller.canPlay(item)) onSelect(item) },
+                                        onSongMenu = { if (controller.canPlay(item)) onSongMenu(item) },
                                     )
                                 }
                             }
@@ -245,7 +248,13 @@ internal fun DesktopQuickSearch(
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun QuickSearchRow(item: SearchResult, active: Boolean, onHover: () -> Unit, onSelect: () -> Unit) {
+private fun QuickSearchRow(
+    item: SearchResult,
+    active: Boolean,
+    onHover: () -> Unit,
+    onSelect: () -> Unit,
+    onSongMenu: () -> Unit,
+) {
     val song = when (item) {
         is SearchResult.TopTrack -> item.song
         is SearchResult.Track -> item.song
@@ -265,6 +274,7 @@ private fun QuickSearchRow(item: SearchResult, active: Boolean, onHover: () -> U
             // Move, rather than Enter, avoids changing selection merely because keyboard scroll
             // places another row underneath a stationary pointer.
             .onPointerEvent(PointerEventType.Move) { onHover() }
+            .contextClick(onSongMenu.takeIf { song != null })
             .desktopNoHoverClickable(hoverHighlight = false, onClick = onSelect).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -282,7 +292,12 @@ private fun QuickSearchRow(item: SearchResult, active: Boolean, onHover: () -> U
             Text(song?.artist ?: artist?.subtitle.orEmpty(), color = DesktopSecondary, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         }
-        Text(when (artist?.type) {
+        if (song != null && active) {
+            DesktopMoreButton(
+                onSongMenu,
+                Modifier.focusProperties { canFocus = false },
+            )
+        } else Text(when (artist?.type) {
             BrowseType.ARTIST -> "Artist"
             BrowseType.ALBUM -> "Album"
             BrowseType.PLAYLIST -> "Playlist"
