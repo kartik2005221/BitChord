@@ -38,6 +38,21 @@ class DesktopPlaylistPinsTest {
     }
 
     @Test
+    fun reordersVisiblePinsWithoutMovingTheHiddenProfileAndPersistsTheOrder() {
+        val first = DesktopPlaylistPin("local", "Local", null, null)
+        val hidden = DesktopPlaylistPin("VLLM", "Brand liked music", null, brand)
+        val last = DesktopPlaylistPin("spotify:playlist:example", "Spotify", null, DesktopPlaylistPinScope.spotify("session"))
+        val pins = DesktopPlaylistPins(persistence)
+        listOf(first, hidden, last).forEach(pins::toggle)
+
+        pins.move(last, -1, personal, last.scope)
+        pins.move(last, -1, personal, last.scope)
+        pins.move(hidden, 1, personal, last.scope)
+
+        assertEquals(listOf(last, hidden, first), DesktopPlaylistPins(persistence).pins.value)
+    }
+
+    @Test
     fun keepsAccountRelativePlaylistPinsSeparateForEachProfile() {
         val personalPin = DesktopPlaylistPin("VLLM", "My liked music", null, personal)
         val brandPin = DesktopPlaylistPin("VLLM", "Brand liked music", null, brand)
@@ -94,6 +109,27 @@ class DesktopPlaylistPinsTest {
         assertFalse(restored.isVisibleIn(personal, otherSpotify))
         assertFalse(restored.isVisibleIn(personal, null))
     }
+    @Test
+    fun connectedSpotifyCanPinBeforeProfileVerificationAndPersistAcrossRestart() {
+        val identity = DesktopSpotifyPinIdentity(persistence)
+        val scope = assertNotNull(identity.connectionScope("fixture-connection"))
+        val pin = DesktopPlaylistPin("spotify:playlist:daily", "daylist", null, scope)
+        DesktopPlaylistPins(persistence).toggle(pin)
+
+        val reopened = DesktopPlaylistPins(persistence)
+        val current = DesktopSpotifyPinIdentity(persistence)
+        assertTrue(reopened.pins.value.single().isVisibleIn(personal, current.connectionScope("fixture-connection")))
+        assertFalse(pin.isVisibleIn(personal, current.connectionScope("different-connection")))
+        assertFalse(pin.isVisibleIn(personal, current.connectionScope("")))
+
+        val binding = assertNotNull(current.rememberVerified("fixture-connection", "account-a"))
+        reopened.migrateSpotifyScope(binding)
+        assertNotNull(current.rememberVerified("rotated-connection", "account-a"))
+        assertTrue(reopened.pins.value.single().isVisibleIn(personal, current.connectionScope("rotated-connection")))
+        assertNull(current.rememberVerified("rotated-connection", "different-account"))
+        assertNull(current.connectionScope("rotated-connection"))
+    }
+
     @Test
     fun migratesOnlyPinsProvedByTheCurrentCookieAndRestoresThemAfterRotation() {
         val identity = DesktopSpotifyPinIdentity(persistence)

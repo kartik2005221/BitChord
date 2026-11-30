@@ -29,7 +29,10 @@ internal fun DesktopUpdateSettings(service: DesktopUpdateService) {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Current version: ${DesktopUpdateChecker.currentVersion}")
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Automatically check for updates", Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Automatically check for updates")
+                Text("Ask GitHub for available releases at startup.", style = MaterialTheme.typography.bodySmall)
+            }
             Switch(auto, service::setAuto)
         }
         if (checked > 0) Text("Last successful check: " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(checked)), style = MaterialTheme.typography.bodySmall)

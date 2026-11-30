@@ -104,6 +104,25 @@ internal class DesktopPlaylistPins(persistence: DesktopPersistence) {
         )
     }
 
+    /** Swap two visible pins while retaining every hidden profile's slot. */
+    fun move(
+        pin: DesktopPlaylistPin,
+        delta: Int,
+        youtube: DesktopPlaylistPinScope,
+        spotify: DesktopPlaylistPinScope?,
+    ) {
+        val current = pins.value
+        val visible = current.indices.filter { current[it].isVisibleIn(youtube, spotify) }
+        val from = visible.indexOfFirst { current[it].identity == pin.identity }
+        if (from < 0) return
+        val target = visible.getOrNull(from + delta) ?: return
+        val source = visible[from]
+        save(current.toMutableList().apply {
+            this[source] = current[target]
+            this[target] = current[source]
+        })
+    }
+
     fun remove(browseId: String, scope: DesktopPlaylistPinScope?) {
         val identity = browseId.removePrefix("VL")
         save(pins.value.filterNot { it.identity == (identity to scope) })
@@ -155,6 +174,17 @@ internal class DesktopSpotifyPinIdentity(private val persistence: DesktopPersist
     fun cached(cookie: String): DesktopPlaylistPinScope? {
         val legacy = DesktopPlaylistPinScope.spotify(cookie) ?: return null
         return accountScope(persistence.string(key(legacy)).takeUnless { it == CONFLICT }.orEmpty())
+    }
+
+    /** A saved connection can own its own pins while its stable account ID is unavailable. */
+    fun connectionScope(cookie: String): DesktopPlaylistPinScope? {
+        val legacy = DesktopPlaylistPinScope.spotify(cookie) ?: return null
+        val owner = persistence.string(key(legacy))
+        return when {
+            owner == CONFLICT -> null
+            owner.isBlank() -> legacy
+            else -> accountScope(owner)
+        }
     }
 
     fun rememberVerified(cookie: String, accountId: String): DesktopSpotifyPinBinding? {

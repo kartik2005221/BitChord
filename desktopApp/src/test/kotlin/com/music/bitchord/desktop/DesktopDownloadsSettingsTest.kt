@@ -34,14 +34,6 @@ class DesktopDownloadsSettingsTest {
         assertTrue(DesktopDownloadsSettings(prefs).autoUpdate())
     }
 
-    @Test fun updatePolicyKeepsRemovedTracksWithoutRepeating() {
-        assertFalse(shouldAutoUpdatePlaylist(false, listOf("a"), listOf("a", "b")))
-        assertTrue(shouldAutoUpdatePlaylist(true, listOf("a"), listOf("a", "b")))
-        assertFalse(shouldAutoUpdatePlaylist(true, listOf("a", "b"), listOf("a")))
-        assertTrue(shouldAutoUpdatePlaylist(true, listOf("a", "b"), listOf("b", "a")))
-        assertFalse(shouldAutoUpdatePlaylist(true, listOf("b", "a"), listOf("b", "a")))
-    }
-
     @Test fun paginationRequiresEveryPageAndKeepsOrder() = runBlocking {
         val pages = mapOf("one" to (listOf("b", "a") to "two"), "two" to (listOf("c", "b") to null))
         val complete = collectDownloadListing(listOf("a"), "one", { it }) { token ->

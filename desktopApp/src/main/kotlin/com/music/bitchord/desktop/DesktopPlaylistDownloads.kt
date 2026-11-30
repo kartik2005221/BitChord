@@ -1,8 +1,11 @@
 package com.music.bitchord.desktop
 
+import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.SPOTIFY_MISSING_PREFIX
+import com.music.bitchord.data.model.SPOTIFY_PENDING_PREFIX
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -90,16 +93,7 @@ object DesktopPlaylistDownloads {
         }
     }
 
-    /**
-     * The page was asked for as a whole: remember it (merging into the record
-     * it may already have, the fresh listing leading and the old snapshot's
-     * stragglers kept — a re-download refreshes the order without abandoning
-     * what it once held), and answer the record it landed in.
-     *
-     * [downloaded] is the library's current download records, used to hydrate
-     * the snapshot's copies that are already on disk — a collection whose songs
-     * were saved one by one is still, in its own way, already partly offline.
-     */
+    /** Save the listing and hydrate retained rows from the current song downloads. */
     fun remember(
         collection: DesktopCollection,
         downloaded: List<Song>,
@@ -110,10 +104,7 @@ object DesktopPlaylistDownloads {
             val existing = _records.value.firstOrNull {
                 it.sameRecord(collection.browseId, pinOwner) && (pinOwner == null || it.pinOwner == pinOwner)
             }
-            val snapshot = mergedSnapshot(existing?.songs.orEmpty(), collection.songs)
-                .map { song ->
-                    downloaded.firstOrNull { it.videoId == song.videoId }?.let(song::withDownloadedFile) ?: song
-                }
+            val snapshot = playlistDownloadSnapshot(collection, existing?.songs.orEmpty(), downloaded)
             val merged = DesktopPlaylistDownload(
                 id = collection.browseId,
                 title = collection.title,
@@ -209,31 +200,58 @@ private fun Song.withDownloadedFile(downloaded: Song): Song = copy(
     localDateModifiedSeconds = downloaded.localDateModifiedSeconds,
 )
 
-/**
- * The refreshed listing leads and the old snapshot's stragglers follow: a
- * re-download re-orders the record to how the page lists them now, and keeps
- * the songs it once held that the page has let go — they were downloaded and
- * deserve their place in the record until it is thrown away.
- */
+/** Replace membership only with a proven live playlist listing. */
+internal fun DesktopCollection.replacesDownloadMembership(): Boolean =
+    type == BrowseType.PLAYLIST && !loading && !savedDownloadSnapshot &&
+        initialPageComplete && continuation == null &&
+        songs.none { it.videoId.startsWith(SPOTIFY_PENDING_PREFIX) }
+
+internal fun playlistDownloadSnapshot(
+    listing: DesktopCollection,
+    existing: List<Song>,
+    downloaded: List<Song>,
+): List<Song> {
+    val rows = when {
+        listing.replacesDownloadMembership() -> listing.songs
+        listing.savedDownloadSnapshot || listing.type == BrowseType.PLAYLIST -> existing
+        else -> mergedSnapshot(existing, listing.songs)
+    }
+    val files = downloaded.associateBy(Song::videoId)
+    return rows.map { song -> files[song.videoId]?.let(song::withDownloadedFile) ?: song }
+}
+
 internal fun mergedSnapshot(existing: List<Song>, fresh: List<Song>): List<Song> {
     val freshIds = fresh.mapTo(HashSet(), Song::videoId)
     return fresh + existing.filter { it.videoId !in freshIds }
 }
 
 /**
- * The songs of [snapshot] not yet on disk and not already asked for. Rows the
- * page carried that cannot be downloaded (an unresolved Spotify track) are the
- * page's own filtering to keep out of the ask — this only reads what it is
- * given, and never asks twice for a song the queue is already carrying.
+ * Downloadable songs in [snapshot] that are neither saved nor in the queue.
+ * Unavailable Spotify entries still count toward the listing's membership.
  */
 internal fun tracksMissingOffline(
     snapshot: List<Song>,
     downloadedIds: Set<String>,
     activeIds: Set<String>,
 ): List<Song> = snapshot.filter { song ->
-    song.localUri == null && song.localPath == null &&
+    song.unresolvedSpotifyTrack() == null && song.localUri == null && song.localPath == null &&
         song.videoId !in downloadedIds && song.videoId !in activeIds
 }.distinctBy(Song::videoId)
+
+internal data class PlaylistDownloadDelta(
+    val missing: List<Song>,
+    val toEnqueue: List<Song>,
+)
+
+internal fun playlistDownloadDelta(
+    snapshot: List<Song>,
+    downloadedIds: Set<String>,
+    activeIds: Set<String>,
+    enqueue: Boolean,
+): PlaylistDownloadDelta {
+    val missing = tracksMissingOffline(snapshot, downloadedIds, activeIds)
+    return PlaylistDownloadDelta(missing, if (enqueue) missing else emptyList())
+}
 
 /** The snapshot's songs no other record claims — theirs to delete when the record goes. */
 internal fun songsUnclaimedBy(
@@ -241,7 +259,8 @@ internal fun songsUnclaimedBy(
     otherRecords: List<DesktopPlaylistDownload>,
 ): List<Song> {
     val claimed = otherRecords.flatMapTo(HashSet()) { record -> record.songs.map(Song::videoId) }
-    return snapshot.filter { it.videoId !in claimed }.distinctBy(Song::videoId)
+    return snapshot.filter { it.unresolvedSpotifyTrack() == null && it.videoId !in claimed }
+        .distinctBy(Song::videoId)
 }
 
 /** The record back as a page — the offline copy of the collection it was asked for. */
@@ -252,6 +271,7 @@ internal fun DesktopPlaylistDownload.toCollection(): DesktopCollection = Desktop
     thumbnailUrl = thumbnailUrl,
     type = if (playlist) BrowseType.PLAYLIST else BrowseType.ALBUM,
     songs = songs,
+    savedDownloadSnapshot = true,
 )
 
 /** The record as a loading placeholder for [DesktopApp.openCollection]. */
@@ -280,10 +300,10 @@ internal fun offlineProgress(
     downloadedIds: Set<String>,
     activeIds: Set<String>,
 ): DesktopPlaylistDownloadProgress {
-    val done = snapshot.count { song ->
+    fun isDownloaded(song: Song): Boolean =
         song.localUri != null || song.localPath != null || song.videoId in downloadedIds
-    }
-    val active = snapshot.count { it.videoId in activeIds && it.localUri == null && it.localPath == null }
+    val done = snapshot.count(::isDownloaded)
+    val active = snapshot.count { it.videoId in activeIds && !isDownloaded(it) }
     return DesktopPlaylistDownloadProgress(
         total = snapshot.size,
         done = done,
@@ -298,6 +318,40 @@ internal fun offlineProgress(
  */
 internal val DesktopPlaylistDownloadProgress.fraction: Float
     get() = if (total <= 0) 0f else (done + active).coerceIn(0, total).toFloat() / total
+
+internal data class DesktopCollectionDownloadStatus(
+    val progress: DesktopPlaylistDownloadProgress,
+    val listingComplete: Boolean,
+    val savedSnapshot: Boolean,
+    val unavailable: Int,
+    val matching: Int,
+) {
+    val label: String get() = when {
+        progress.downloading -> "Downloading"
+        listingComplete && progress.complete -> "Downloaded"
+        else -> "Download remaining"
+    }
+
+    val description: String get() = buildList {
+        if (savedSnapshot) add("Saved offline snapshot")
+        if (listingComplete) add("${progress.done} of ${progress.total} downloaded")
+        else add("${progress.done} downloaded · listing incomplete")
+        if (progress.active > 0) add("${progress.active} in progress")
+        if (unavailable > 0) add("$unavailable unavailable")
+        if (matching > 0) add("$matching matching")
+    }.joinToString(" · ")
+}
+
+internal fun DesktopCollection.downloadStatus(
+    downloadedIds: Set<String>,
+    activeIds: Set<String>,
+): DesktopCollectionDownloadStatus = DesktopCollectionDownloadStatus(
+    progress = offlineProgress(songs, downloadedIds, activeIds),
+    listingComplete = initialPageComplete && continuation == null,
+    savedSnapshot = savedDownloadSnapshot,
+    unavailable = songs.count { it.videoId.startsWith(SPOTIFY_MISSING_PREFIX) },
+    matching = songs.count { it.videoId.startsWith(SPOTIFY_PENDING_PREFIX) },
+)
 
 internal fun DesktopPlaylistDownload.toPreferenceLine(): String = listOf(
     encode(id),
@@ -332,7 +386,7 @@ internal fun decodeRecord(value: String): DesktopPlaylistDownload? {
     )
 }
 
-private fun encodeSongLine(song: Song): String = listOf(
+internal fun encodeSongLine(song: Song): String = listOf(
     song.videoId,
     song.title,
     song.artist,
@@ -351,9 +405,10 @@ private fun encodeSongLine(song: Song): String = listOf(
     song.localDateModifiedSeconds?.toString().orEmpty(),
     song.sourceQuality.orEmpty(),
     song.isExplicit?.toString().orEmpty(),
+    song.artists.joinToString(",") { "${encode(it.name)}:${encode(it.browseId.orEmpty())}" },
 ).joinToString("|", transform = ::encode)
 
-private fun decodeSongLine(value: String): Song? {
+internal fun decodeSongLine(value: String): Song? {
     val fields = value.split("|").map(::decode)
     if (fields.size < 10 || fields[0].isBlank()) return null
     val isVideo = fields.getOrNull(10)?.toBooleanStrictOrNull() ?: false
@@ -376,6 +431,10 @@ private fun decodeSongLine(value: String): Song? {
         localDateModifiedSeconds = fields.getOrNull(15)?.toLongOrNull(),
         sourceQuality = fields.getOrNull(16)?.ifBlank { null },
         isExplicit = fields.getOrNull(17)?.toBooleanStrictOrNull(),
+        artists = fields.getOrNull(18).orEmpty().split(',').mapNotNull { credit ->
+            val name = decode(credit.substringBefore(':')).takeIf(String::isNotBlank) ?: return@mapNotNull null
+            ArtistRef(name, decode(credit.substringAfter(':', "")).ifBlank { null })
+        },
     )
 }
 
