@@ -104,6 +104,25 @@ internal class DesktopPlaylistPins(persistence: DesktopPersistence) {
         )
     }
 
+    /** Swap two visible pins while retaining every hidden profile's slot. */
+    fun move(
+        pin: DesktopPlaylistPin,
+        delta: Int,
+        youtube: DesktopPlaylistPinScope,
+        spotify: DesktopPlaylistPinScope?,
+    ) {
+        val current = pins.value
+        val visible = current.indices.filter { current[it].isVisibleIn(youtube, spotify) }
+        val from = visible.indexOfFirst { current[it].identity == pin.identity }
+        if (from < 0) return
+        val target = visible.getOrNull(from + delta) ?: return
+        val source = visible[from]
+        save(current.toMutableList().apply {
+            this[source] = current[target]
+            this[target] = current[source]
+        })
+    }
+
     fun remove(browseId: String, scope: DesktopPlaylistPinScope?) {
         val identity = browseId.removePrefix("VL")
         save(pins.value.filterNot { it.identity == (identity to scope) })

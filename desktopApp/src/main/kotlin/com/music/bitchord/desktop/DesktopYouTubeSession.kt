@@ -5,6 +5,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -65,6 +66,7 @@ internal object DesktopYouTubeSession {
                     ?.let { header("Authorization", it) }
             }.bodyAsText()
         }.getOrElse {
+            if (it is CancellationException) throw it
             DesktopTrackLog.log("could not read the session scope: ${it.message}")
             return null
         }
