@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performKeyInput
@@ -54,6 +55,7 @@ class DesktopSearchPointerTest {
     @Test fun `Shift F10 opens song actions for a focused live result`() =
         clickResult(true, openMenu = true)
 
+    @OptIn(ExperimentalTestApi::class)
     private fun clickResult(transferFocus: Boolean, outside: Boolean = false, openMenu: Boolean = false) {
         val session = DesktopSearchSession<SearchResult>()
         val song = Song(videoId = "selected", title = "Selected song", artist = "Artist", thumbnailUrl = null, fromAutoplay = false)
