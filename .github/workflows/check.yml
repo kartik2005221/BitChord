@@ -51,6 +51,10 @@ jobs:
       - name: Build the distributable
         run: ./gradlew :desktopApp:createDistributable "-Pbitchord.version=test-visua"
 
+      - name: Packaged player Material3 linkage
+        shell: bash
+        run: bash desktopApp/packaging/tests/material3-linkage.sh desktopApp/build/compose/binaries/main/app/BitChord/lib/app
+
       - name: Linux packaged collection menus
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24' /usr/bin/python3 desktopApp/packaging/tests/linux-menu-smoke.py \
@@ -145,6 +149,10 @@ jobs:
 
       - name: Build the distributable
         run: .\gradlew.bat :desktopApp:createDistributable "-Pbitchord.version=test-visua"
+
+      - name: Packaged player Material3 linkage
+        shell: bash
+        run: bash desktopApp/packaging/tests/material3-linkage.sh desktopApp/build/compose/binaries/main/app/BitChord/app
 
       - name: Windows packaged AutoMix JNI and dependency regression
         shell: pwsh

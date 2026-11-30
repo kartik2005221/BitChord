@@ -87,6 +87,10 @@ kotlin {
         // against 0.9 NoSuchMethodError'd the desktop's 0.15 at draw time.
         jvmMain.dependencies {
             api("org.jetbrains.compose.ui:ui-desktop:$CMP_DESKTOP")
+            // Match the desktop Material3 ABI as well. PlainTooltip gained a
+            // parameter between 1.7.3 and 1.9.0, changing its JVM symbol.
+            api("org.jetbrains.compose.material3:material3:1.9.0")
+            api("org.jetbrains.compose.material:material-ripple:1.10.3")
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))

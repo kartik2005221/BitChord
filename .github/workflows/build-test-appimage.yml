@@ -147,6 +147,7 @@ jobs:
           test -x squashfs-root/usr/bin/BitChord
           test -f squashfs-root/bitchord.desktop
           test -f squashfs-root/bitchord.png
+          bash desktopApp/packaging/tests/material3-linkage.sh squashfs-root/usr/lib/app
           bash desktopApp/packaging/tests/linux-automix-check.sh squashfs-root/usr
           sha256sum "$appimage"
           ls -lh "$appimage"
