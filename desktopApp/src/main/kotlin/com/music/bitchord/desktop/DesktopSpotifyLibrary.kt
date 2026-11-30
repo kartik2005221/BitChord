@@ -141,28 +141,38 @@ internal suspend fun loadSpotifyPlaylist(
             }
         }
     }
-    val tracks = try {
-        SpotifyLibrary.tracks(playlistId) { soFar ->
+    val listing = try {
+        SpotifyLibrary.trackListing(playlistId) { soFar ->
             pages.trySend(soFar.toList())
         }
     } finally {
         pages.close()
         pageConsumer.join()
     }
-    check(tracks.isNotEmpty()) { "This Spotify playlist has no tracks." }
-    update { it.copy(initialPageComplete = true) }
     val gate = Semaphore(MATCH_PARALLELISM)
-    tracks.forEachIndexed { index, track ->
-        launch {
-            gate.withPermit {
-                if (!isOpen()) return@withPermit
-                val match = runCatching { SpotifyImporter.matchTrack(track) }.getOrNull()
-                val row = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
-                    ?: track.asPendingSong().copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
-                update { it.resolveSpotifyOccurrence(index, track.id, row) }
+    var allMatchesSettled = listing.complete
+    coroutineScope {
+        listing.tracks.forEachIndexed { index, track ->
+            launch {
+                gate.withPermit {
+                    if (!isOpen()) return@withPermit
+                    val match = try {
+                        DesktopSpotifyMatches.instance.resolve(track)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        allMatchesSettled = false
+                        DesktopTrackLog.log("spotify: YouTube Music lookup failed: ${failure.javaClass.simpleName}")
+                        null
+                    }
+                    val row = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
+                        ?: track.asPendingSong().copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
+                    update { it.resolveSpotifyOccurrence(index, track.id, row) }
+                }
             }
         }
     }
+    update { it.copy(loading = false, initialPageComplete = allMatchesSettled) }
 }
 
 

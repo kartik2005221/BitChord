@@ -68,6 +68,74 @@ class DesktopPlaylistDownloadsTest {
     }
 
     @Test
+    fun completeRotationReplacesMembershipAndPreservesDownloadedFilesAndDuplicates() {
+        val catalog = (1..331).map { song("song-$it", localPath = "/downloads/song-$it.flac") }
+        val currentIds = (50 downTo 2).map { "song-$it" } + "song-3"
+        val listing = DesktopCollection(
+            "spotify:playlist:fixture", "daylist", "Spotify", null, BrowseType.PLAYLIST,
+            currentIds.map { song(it) },
+        )
+        val snapshot = playlistDownloadSnapshot(listing, catalog, catalog)
+
+        assertEquals(currentIds, snapshot.map(Song::videoId))
+        assertEquals(50, offlineProgress(snapshot, emptySet(), emptySet()).done)
+        assertTrue(tracksMissingOffline(snapshot, emptySet(), emptySet()).isEmpty())
+        assertEquals("/downloads/song-331.flac", catalog.last().localPath)
+        assertTrue(playlistDownloadSnapshot(listing.copy(songs = emptyList()), catalog, catalog).isEmpty())
+    }
+
+    @Test
+    fun autoDownloadOffStillRefreshesMembershipWithoutQueuingNewTracks() {
+        val downloaded = song("a", localPath = "/downloads/a.flac")
+        val new = song("b")
+        val listing = DesktopCollection(
+            "spotify:playlist:fixture", "daylist", "Spotify", null, BrowseType.PLAYLIST, listOf(new),
+        )
+        val snapshot = playlistDownloadSnapshot(listing, listOf(downloaded), listOf(downloaded))
+        val passive = playlistDownloadDelta(snapshot, setOf(downloaded.videoId), emptySet(), enqueue = false)
+        val requested = playlistDownloadDelta(snapshot, setOf(downloaded.videoId), emptySet(), enqueue = true)
+
+        assertEquals(listOf(new), snapshot)
+        assertEquals(listOf(new), passive.missing)
+        assertTrue(passive.toEnqueue.isEmpty())
+        assertEquals(listOf(new), requested.toEnqueue)
+    }
+
+    @Test
+    fun authoritativeUnavailableRowsCountButCannotQueueOrDeleteFiles() {
+        val ready = song("a", localPath = "/downloads/a.flac")
+        val unavailable = song(SPOTIFY_MISSING_PREFIX + "b")
+        val listing = DesktopCollection(
+            "spotify:playlist:fixture", "daylist", "Spotify", null, BrowseType.PLAYLIST, listOf(ready, unavailable),
+        )
+        val snapshot = playlistDownloadSnapshot(listing, emptyList(), listOf(ready))
+        val progress = offlineProgress(snapshot, emptySet(), emptySet())
+        assertEquals(2, progress.total)
+        assertEquals(1, progress.done)
+        assertTrue(tracksMissingOffline(snapshot, emptySet(), emptySet()).isEmpty())
+        assertEquals(listOf(ready), songsUnclaimedBy(snapshot, emptyList()))
+    }
+
+    @Test
+    fun unprovenOrOfflineListingKeepsExistingMembership() {
+        val existing = listOf(song("a", localPath = "/downloads/a.flac"))
+        val listing = DesktopCollection(
+            "spotify:playlist:fixture", "daylist", "Spotify", null, BrowseType.PLAYLIST, listOf(song("b")),
+        )
+        val incomplete = listOf(
+            listing.copy(initialPageComplete = false),
+            listing.copy(continuation = "another-page"),
+            listing.copy(savedDownloadSnapshot = true),
+            listing.copy(loading = true),
+            listing.copy(songs = listOf(song(SPOTIFY_PENDING_PREFIX + "b"))),
+        )
+        incomplete.forEach {
+            assertFalse(it.replacesDownloadMembership())
+            assertEquals(existing, playlistDownloadSnapshot(it, existing, emptyList()))
+        }
+    }
+
+    @Test
     fun `the fraction a tile's bar reads is the share of the whole the download has reached`() {
         val snapshot = listOf(song("a"), song("b"), song("c"), song("d"))
         val progress = offlineProgress(

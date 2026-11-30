@@ -1201,7 +1201,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         DesktopPlayerHost.showMessage("Finding ${spotify.title} on YouTube Music…")
         scope.launch {
             try {
-                val match = SpotifyImporter.matchTrack(spotify)
+                val match = DesktopSpotifyMatches.instance.resolve(spotify)
                 if (!isCurrentView()) return@launch
                 val current = openedCollection?.takeUnless { it.loading } ?: return@launch
                 val playable = match?.copy(thumbnailUrl = match.thumbnailUrl ?: spotify.imageUrl)
@@ -1395,11 +1395,16 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
      * artist's page opens — rather than leaving the click with nothing to show until YouTube answers.
      * [fallback] is what the card that was clicked already knew.
      */
-    fun openCollection(browseId: String, fallback: BrowseItem? = null, sidebarPin: DesktopPlaylistPin? = null) {
+    fun openCollection(
+        browseId: String,
+        fallback: BrowseItem? = null,
+        sidebarPin: DesktopPlaylistPin? = null,
+        forceReload: Boolean = false,
+    ) {
         if (sidebarPin != null && sidebarPin.scope != currentPinScope(browseId)) return
         openedBrowse = null
         val current = openedCollection
-        if (current?.browseId == browseId && !current.loading &&
+        if (!forceReload && current?.browseId == browseId && !current.loading &&
             (current.type != BrowseType.PLAYLIST || openedCollectionPinScope == currentPinScope(browseId)) &&
             (!browseId.startsWith(SPOTIFY_PAGE_PREFIX) || openedSpotifySession === spotifySession)
         ) {
@@ -1429,14 +1434,19 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
      * row and the page's menu then offer the update. Nothing is fetched in the
      * background; a stale mark is only earned by actually seeing the listing.
      */
-    var openedDownloadListing by remember { mutableStateOf<Pair<Long, DesktopCollection>?>(null) }
+    var openedDownloadListing by remember { mutableStateOf<Triple<Long, Int, DesktopCollection>?>(null) }
     var openedDownloadGeneration by remember { mutableStateOf(0L) }
+    var requestedSpotifyDownloadRefresh by remember { mutableStateOf<Pair<String, Int>?>(null) }
     fun updatePlaylistDownloadStaleState(loaded: DesktopCollection) {
-        if (!loaded.initialPageComplete || loaded.continuation != null) return
+        if (loaded.savedDownloadSnapshot || !loaded.initialPageComplete || loaded.continuation != null) return
+        if (loaded.type == BrowseType.PLAYLIST && !loaded.replacesDownloadMembership()) return
         val record = DesktopPlaylistDownloads.recordOf(loaded.browseId, openedCollectionPinScope) ?: return
         if (record.pinOwner != null && record.pinOwner != openedCollectionPinScope?.downloadOwner) return
-        val fresh = loaded.songs.filter { it.unresolvedSpotifyTrack() == null }
-        stalePlaylistDownloads = if (mergedSnapshot(record.songs, fresh).map(Song::videoId) == record.songs.map(Song::videoId)) {
+        val fresh = playlistDownloadSnapshot(loaded, record.songs, emptyList()).map(Song::videoId)
+        val needsDownload = tracksMissingOffline(
+            record.songs, downloads.mapTo(HashSet(), Song::videoId), downloadInProgress,
+        ).isNotEmpty()
+        stalePlaylistDownloads = if (fresh == record.songs.map(Song::videoId) && !needsDownload) {
             stalePlaylistDownloads - loaded.browseId
         } else {
             stalePlaylistDownloads + loaded.browseId
@@ -1448,7 +1458,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         if (record.pinOwner != null && record.pinOwner != openedCollectionPinScope?.downloadOwner) return
         updatePlaylistDownloadStaleState(loaded)
         openedDownloadGeneration++
-        openedDownloadListing = openedDownloadGeneration to loaded
+        openedDownloadListing = Triple(openedDownloadGeneration, collectionReloads, loaded)
     }
 
     // Keep Spotify's matching jobs alive when its first page arrives: loadSpotifyPlaylist changes
@@ -1511,6 +1521,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             }.onFailure { failure ->
                 if (failure is CancellationException) throw failure
                 if (isOpen()) {
+                    if (requestedSpotifyDownloadRefresh == (pending.browseId to generation)) {
+                        requestedSpotifyDownloadRefresh = null
+                        DesktopPlayerHost.showMessage("Could not update downloaded playlist; existing downloads were kept")
+                    }
                     val downloaded = downloadedSnapshot()
                     collectionError = if (downloaded != null) null else failure.message ?: "Could not open Spotify playlist"
                     openedCollection = downloaded?.toCollection() ?: openedCollection?.copy(loading = false)
@@ -1599,29 +1613,37 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    /** Snapshot the listing into a record and ask for everything not yet in hand. */
-    fun rememberPlaylistDownload(listing: DesktopCollection, owner: DesktopPlaylistPinScope?) {
+    /** Save the current membership, and queue missing files when requested. */
+    fun rememberPlaylistDownload(
+        listing: DesktopCollection,
+        owner: DesktopPlaylistPinScope?,
+        enqueue: Boolean = true,
+    ) {
         if (isSpotifyLikedPlaylist(listing.browseId) &&
             (owner == null || owner != spotifyPinScope || openedSpotifySession !== DesktopSpotifyToken.session())
         ) return
         if (isSpotifyLikedPlaylist(listing.browseId) &&
             spotifyPinIdentity.cached(DesktopSpotifyToken.cookie()) != owner
         ) return
+        if (listing.type == BrowseType.PLAYLIST && !listing.replacesDownloadMembership()) {
+            DesktopPlayerHost.showMessage("Could not finish the playlist refresh; existing downloads were kept")
+            return
+        }
         val record = DesktopPlaylistDownloads.remember(
-            listing.copy(songs = listing.songs.filter { it.unresolvedSpotifyTrack() == null }),
+            listing,
             downloads,
             pinOwner = owner?.downloadOwner?.takeIf { requiresPlaylistDownloadOwner(listing.browseId) },
         )
-        stalePlaylistDownloads = stalePlaylistDownloads - record.id
-        val missing = tracksMissingOffline(
-            record.songs,
-            downloads.map(Song::videoId).toSet(),
-            downloadInProgress,
+        val delta = playlistDownloadDelta(
+            record.songs, downloads.mapTo(HashSet(), Song::videoId), downloadInProgress, enqueue,
         )
-        if (missing.isNotEmpty()) DesktopDownloadQueue.enqueueAll(missing)
-        DesktopTrackLog.log(
-            "playlist download: '${record.title}' — ${record.songs.size - missing.size} of ${record.songs.size} in hand",
-        )
+        stalePlaylistDownloads = if (delta.missing.isNotEmpty() && !enqueue) {
+            stalePlaylistDownloads + record.id
+        } else {
+            stalePlaylistDownloads - record.id
+        }
+        if (delta.toEnqueue.isNotEmpty()) DesktopDownloadQueue.enqueueAll(delta.toEnqueue)
+        DesktopTrackLog.log("playlist download: '${record.title}' — ${record.songs.size} tracks in current snapshot")
     }
 
     /**
@@ -1660,12 +1682,12 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    /** The Update action on a stale record: fetch the live listing fresh, then merge. */
+    /** Refresh a stale record from the current live listing. */
     fun updatePlaylistDownload(record: DesktopPlaylistDownload) {
         if (!record.isVisibleToSpotify(spotifyPinIdentity.connectionScope(DesktopSpotifyToken.cookie()))) return
         if (record.id.startsWith("spotify:playlist:")) {
-            // Spotify listings are resolved with the page open; opening it refreshes instead.
-            openCollection(record.id, record.toBrowseItem())
+            openCollection(record.id, record.toBrowseItem(), forceReload = true)
+            requestedSpotifyDownloadRefresh = record.id to collectionReloads
             return
         }
         val owner = currentPinScope(record.id)
@@ -1682,17 +1704,20 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    // One attempt per successful page open; follow every page before changing the snapshot.
-    // Failure or navigation leaves the existing record and manual Update path untouched.
+    // Reconcile complete views even when automatic downloads are off. Only follow additional pages
+    // for a manual update or when automatic downloads are on.
     var attemptedDownloadGeneration by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(openedDownloadListing?.first, openedCollection?.browseId, collectionReloads) {
-        val event = openedDownloadListing ?: return@LaunchedEffect
-        if (event.first == attemptedDownloadGeneration || openedCollection?.browseId != event.second.browseId) return@LaunchedEffect
-        attemptedDownloadGeneration = event.first
-        val listing = event.second
+        val (event, revision, listing) = openedDownloadListing ?: return@LaunchedEffect
+        if (event == attemptedDownloadGeneration || collectionReloads != revision ||
+            openedCollection?.browseId != listing.browseId
+        ) return@LaunchedEffect
+        attemptedDownloadGeneration = event
         val owner = openedCollectionPinScope
         val settings = DesktopDownloadsSettings(persistence.preferences)
-        if (!settings.autoUpdate()) return@LaunchedEffect
+        val manualUpdate = requestedSpotifyDownloadRefresh == (listing.browseId to collectionReloads)
+        if (manualUpdate) requestedSpotifyDownloadRefresh = null
+        if (!manualUpdate && !settings.autoUpdate() && !listing.replacesDownloadMembership()) return@LaunchedEffect
         val session = DesktopYouTubeAuth.sessionGeneration
         val spotifyOwnerSession = openedSpotifySession
         val complete = DesktopSearchClient.completeCollection(listing).getOrElse {
@@ -1701,13 +1726,18 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             return@LaunchedEffect
         }
         if (openedCollection?.browseId != listing.browseId || owner != openedCollectionPinScope ||
-            session != DesktopYouTubeAuth.sessionGeneration || !settings.autoUpdate() ||
+            session != DesktopYouTubeAuth.sessionGeneration ||
             (listing.browseId.startsWith(SPOTIFY_PAGE_PREFIX) && spotifyOwnerSession !== DesktopSpotifyToken.session())
         ) return@LaunchedEffect
         val record = DesktopPlaylistDownloads.recordOf(listing.browseId, owner) ?: return@LaunchedEffect
-        val fresh = complete.songs.filter { it.unresolvedSpotifyTrack() == null }.map(Song::videoId)
-        if (shouldAutoUpdatePlaylist(true, record.songs.map(Song::videoId), fresh)) {
-            rememberPlaylistDownload(complete, owner)
+        val enqueue = manualUpdate || settings.autoUpdate()
+        if (!enqueue && !complete.replacesDownloadMembership()) return@LaunchedEffect
+        val fresh = playlistDownloadSnapshot(complete, record.songs, emptyList()).map(Song::videoId)
+        val needsDownload = enqueue && tracksMissingOffline(
+            record.songs, downloads.mapTo(HashSet(), Song::videoId), downloadInProgress,
+        ).isNotEmpty()
+        if (manualUpdate || fresh != record.songs.map(Song::videoId) || needsDownload) {
+            rememberPlaylistDownload(complete, owner, enqueue = enqueue)
         }
     }
 
@@ -3804,7 +3834,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                         openedCollection = loaded
                         if (loaded.continuation == null) {
                             // Record comparison needs the same complete order as the snapshot.
-                            updatePlaylistDownloadStaleState(loaded)
+                            notePlaylistDownloadState(loaded)
                         }
                     }
                 },
@@ -10578,6 +10608,9 @@ internal fun DesktopCollectionPage(
     val playableSongs = remember(orderedRows) {
         orderedRows.map { it.value }.filter(Song::isPlayableCollectionTrack)
     }
+    val collectionPlaybackRows = remember(orderedRows, collection.savedDownloadSnapshot) {
+        if (collection.savedDownloadSnapshot) orderedRows.filter { it.value.isPlayableCollectionTrack() } else orderedRows
+    }
     // A saved YouTube playlist/album can be toggled from its overflow. Spotify playlists
     // have no YouTube library state and are never rated against a Spotify identifier.
     var libraryState by remember(collection.browseId) {
@@ -10692,10 +10725,10 @@ internal fun DesktopCollectionPage(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            DesktopCircleButton(BitChordIcons.Shuffle, DesktopStrings["shuffle", "Shuffle"], onClick = { onPlaySongs(collection, orderedRows.shuffled(), 0) })
+                            DesktopCircleButton(BitChordIcons.Shuffle, DesktopStrings["shuffle", "Shuffle"], onClick = { onPlaySongs(collection, collectionPlaybackRows.shuffled(), 0) })
                             DesktopPlayPill(
                                 label = DesktopStrings["play", "Play"],
-                                onClick = { onPlaySongs(collection, orderedRows, 0) },
+                                onClick = { onPlaySongs(collection, collectionPlaybackRows, 0) },
                                 iconOnly = true,
                             )
                             DesktopCircleButton(
@@ -10714,7 +10747,7 @@ internal fun DesktopCollectionPage(
                                 if (moreOpen) {
                                     DesktopCollectionContextMenu(
                                         actions = DesktopCollectionMenuActions(
-                                            onShuffle = { onPlaySongs(collection, orderedRows.shuffled(), 0) },
+                                            onShuffle = { onPlaySongs(collection, collectionPlaybackRows.shuffled(), 0) },
                                             onFind = {
                                                 searching = !searching
                                                 if (!searching) listQuery = ""
