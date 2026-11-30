@@ -48,6 +48,7 @@ import com.music.bitchord.ui.player.QueueSidePanel
 import com.music.bitchord.ui.player.PlayerBack
 import com.music.bitchord.ui.player.RepeatModes
 import com.music.bitchord.ui.player.rememberMixPulse
+import com.music.bitchord.ui.player.transportPressMotion
 import androidx.compose.runtime.SideEffect
 import com.music.bitchord.data.model.QueueTier
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +71,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -6648,7 +6650,7 @@ private fun DesktopTopBar(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                        DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = 32.dp) {
+                        DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = 32.dp, transport = true) {
                             Icon(
                                 painterResource(Res.drawable.player_transport_previous),
                                 DesktopStrings["widget_previous", "Previous"],
@@ -6656,7 +6658,7 @@ private fun DesktopTopBar(
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        DesktopToolbarButton(onClick = onPlayPause, size = 32.dp) {
+                        DesktopToolbarButton(onClick = onPlayPause, size = 32.dp, transport = true) {
                             if (isLoading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
@@ -6672,7 +6674,7 @@ private fun DesktopTopBar(
                                 )
                             }
                         }
-                        DesktopToolbarButton(onClick = onNext, size = 32.dp) {
+                        DesktopToolbarButton(onClick = onNext, size = 32.dp, transport = true) {
                             Icon(
                                 painterResource(Res.drawable.player_transport_next),
                                 DesktopStrings["widget_next", "Next"],
@@ -6780,7 +6782,7 @@ private fun DesktopTopBar(
                     // Narrow desktop windows retain transport and track information.
                     // Lower-priority controls give way before the song title does.
                     if (showCompactSkip) {
-                        DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = 32.dp) {
+                        DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = 32.dp, transport = true) {
                             Icon(
                                 painterResource(Res.drawable.player_transport_previous),
                                 DesktopStrings["widget_previous", "Previous"],
@@ -6789,7 +6791,7 @@ private fun DesktopTopBar(
                             )
                         }
                     }
-                    DesktopToolbarButton(onClick = onPlayPause, size = 36.dp) {
+                    DesktopToolbarButton(onClick = onPlayPause, size = 36.dp, transport = true) {
                         if (isLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
@@ -6806,7 +6808,7 @@ private fun DesktopTopBar(
                         }
                     }
                     if (showCompactSkip) {
-                        DesktopToolbarButton(onClick = onNext, size = 32.dp) {
+                        DesktopToolbarButton(onClick = onNext, size = 32.dp, transport = true) {
                             Icon(
                                 painterResource(Res.drawable.player_transport_next),
                                 DesktopStrings["widget_next", "Next"],
@@ -6954,20 +6956,33 @@ internal fun DesktopToolbarButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     size: Dp = 36.dp,
+    transport: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val interaction = if (transport) remember { MutableInteractionSource() } else null
+    val animatePress = if (transport && enabled) {
+        !DesktopAppearanceSettings.reduceAnimation.collectAsState().value
+    } else {
+        false
+    }
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
             .desktopHoverWash()
             .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
                 enabled = enabled,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        if (animatePress) {
+            Box(Modifier.transportPressMotion(interaction, enabled = true)) { content() }
+        } else {
+            content()
+        }
     }
 }
 
@@ -7536,17 +7551,17 @@ internal fun DesktopMiniPlayer(
                 if (!compactControls) DesktopToolbarButton(onClick = { onShuffleChange(!shuffle) }, size = transportSize) {
                     Icon(painterResource(Res.drawable.player_transport_shuffle), "Shuffle", tint = if (shuffle) DesktopAccent else DesktopSecondary, modifier = Modifier.size(18.dp))
                 }
-                DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = transportSize) {
+                DesktopToolbarButton(onClick = onPrevious, enabled = previousEnabled, size = transportSize, transport = true) {
                     Icon(painterResource(Res.drawable.player_transport_previous), "Previous", tint = if (previousEnabled) DesktopForeground else DesktopSecondary.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
                 }
-                DesktopToolbarButton(onClick = onPlayPause, enabled = song != null, size = transportSize + 2.dp) {
+                DesktopToolbarButton(onClick = onPlayPause, enabled = song != null, size = transportSize + 2.dp, transport = true) {
                     if (isLoading) {
                         CircularProgressIndicator(Modifier.size(18.dp), color = DesktopForeground, strokeWidth = 2.dp)
                     } else {
                         Icon(painterResource(if (isPlaying) Res.drawable.player_transport_pause else Res.drawable.player_transport_play), if (isPlaying) "Pause" else "Play", tint = DesktopForeground, modifier = Modifier.size(23.dp))
                     }
                 }
-                DesktopToolbarButton(onClick = onNext, enabled = song != null, size = transportSize) {
+                DesktopToolbarButton(onClick = onNext, enabled = song != null, size = transportSize, transport = true) {
                     Icon(painterResource(Res.drawable.player_transport_next), "Next", tint = DesktopForeground, modifier = Modifier.size(20.dp))
                 }
                 if (!compactControls) DesktopToolbarButton(onClick = { onRepeatModeChange(repeatMode.next()) }, size = transportSize) {
@@ -9842,6 +9857,29 @@ private fun DesktopSettingsScreen(
                             }
                             DesktopSettingsSection.PLAYER_APPEARANCE -> item(key = section.name) {
                                 SettingsGroup(DesktopStrings["d_player_appearance", "Player appearance"]) {
+                                    val options = DesktopPlayerSettings.options
+                                    val showTotalDuration by options.showTotalDuration.collectAsState()
+                                    val hideLyricsPreview by options.hideLyricsPreview.collectAsState()
+                                    val spotifyCanvasEnabled by options.spotifyCanvasEnabled.collectAsState()
+                                    val reduceAnimation by DesktopAppearanceSettings.reduceAnimation.collectAsState()
+                                    SettingsToggle(
+                                        DesktopStrings["d_reduce_animation", "Reduce animation"],
+                                        DesktopStrings["d_reduce_animation_subtitle", "Use less motion in the player and desktop interface"],
+                                        reduceAnimation,
+                                        DesktopAppearanceSettings::setReduceAnimation,
+                                    )
+                                    SettingsToggle(
+                                        DesktopStrings["show_total_duration", "Show total duration"],
+                                        DesktopStrings["show_total_duration_subtitle", "Show the track length beside elapsed time"],
+                                        showTotalDuration,
+                                        options::setShowTotalDuration,
+                                    )
+                                    SettingsToggle(
+                                        DesktopStrings["hide_lyrics_preview", "Hide lyrics preview"],
+                                        DesktopStrings["hide_lyrics_preview_subtitle", "Hide the preview on the player and Details panel"],
+                                        hideLyricsPreview,
+                                        options::setHideLyricsPreview,
+                                    )
                                     val hideVolumeBar by DesktopAppearanceSettings.hideVolumeBar.collectAsState()
                                     SettingsToggle(
                                         DesktopStrings["hide_volume_bar", "Hide volume bar"],
@@ -9901,6 +9939,12 @@ private fun DesktopSettingsScreen(
                                         DesktopStrings["d_show_motion_artwork_when_it_is_available", "Show motion artwork when it is available"],
                                         animatedCanvas,
                                         onAnimatedCanvasChange,
+                                    )
+                                    SettingsToggle(
+                                        DesktopStrings["spotify_canvas", "Spotify Canvas"],
+                                        DesktopStrings["spotify_canvas_subtitle", "Show Spotify clips in Now Playing Details when Animated canvas is on"],
+                                        spotifyCanvasEnabled,
+                                        options::setSpotifyCanvasEnabled,
                                     )
                                     if (animatedCanvas) {
                                         SettingsNavigationRow(

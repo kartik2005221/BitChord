@@ -38,6 +38,8 @@ interface PlayerHost {
     val watchOutput: StateFlow<WatchOutputUi> get() = NoWatch
 
     val settings: PlayerSettingsSource
+    /** Whether transport glyphs give visual feedback while held down. */
+    val transportPressFeedback: Boolean get() = false
 
     /** A Canvas already settled for [song], without a lookup. */
     fun cachedCanvas(song: Song): CanvasArtwork?
@@ -242,6 +244,7 @@ interface PlayerSettingsSource {
     val canvasOverCellular: StateFlow<Boolean>
     val fullBleedArtwork: StateFlow<Boolean>
     val hideSongStatus: StateFlow<Boolean>
+    val hideLyricsPreview: StateFlow<Boolean> get() = DefaultPlayerOption
     val hideVolumeBar: StateFlow<Boolean>
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val legacyMeshGradient: StateFlow<Boolean>
@@ -254,6 +257,7 @@ interface PlayerSettingsSource {
     val reduceAnimation: StateFlow<Boolean>
     val reduceDynamicBlur: StateFlow<Boolean>
     val showNerdStats: StateFlow<Boolean>
+    val showTotalDuration: StateFlow<Boolean> get() = DefaultPlayerOption
     val smartAnalysis: StateFlow<SmartAnalysis>
     /**
      * Automix's detailed stats line — both songs' analysis, then the planned
@@ -281,6 +285,7 @@ interface PlayerSettingsSource {
 }
 
 private val DefaultArtworkPrivacyStrength = MutableStateFlow(2)
+private val DefaultPlayerOption = MutableStateFlow(false)
 private val DefaultHideVideoForArtworkPrivacy = MutableStateFlow(false)
 enum class SharedArtworkScope { BROWSING, PLAYER }
 val LocalArtworkScope = staticCompositionLocalOf { SharedArtworkScope.BROWSING }

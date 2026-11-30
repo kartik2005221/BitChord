@@ -1,6 +1,7 @@
 package com.music.bitchord.desktop
 
 import com.music.bitchord.data.canvas.SpotifyCanvasQuery
+import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonObject
@@ -57,10 +58,10 @@ internal object DesktopSpotifyCanvas {
         // Match upstream BitChord's working provider: Spotify's own Pathfinder search is
         // more reliable with this session than /v1/search, which often returns 429 or no
         // results even for tracks that visibly have a Canvas in Spotify Web Player.
-        val hit = searchViaPathfinder(title, artist, album, token)
-            ?: searchTrack(title, artist, album, token)
+        val hit = runInterruptible { searchViaPathfinder(title, artist, album, token) }
+            ?: runInterruptible { searchTrack(title, artist, album, token) }
             ?: return null
-        val canvasUrl = fetchCanvasUrl(hit.uri, token) ?: return null
+        val canvasUrl = runInterruptible { fetchCanvasUrl(hit.uri, token) } ?: return null
         return DesktopCanvasArtwork(
             url = canvasUrl,
             title = hit.title,

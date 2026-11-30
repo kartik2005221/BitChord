@@ -49,6 +49,7 @@ import java.util.Locale
  * pieces of live state it owns ([volumeLevel], [pipelineDialog]) up to date.
  */
 internal object DesktopPlayerHost : PlayerHost {
+    override val transportPressFeedback = true
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val settings: DesktopPlayerSettings = DesktopPlayerSettings
@@ -203,8 +204,11 @@ internal object DesktopPlayerHost : PlayerHost {
  */
 internal object DesktopPlayerSettings : PlayerSettingsSource {
     private val persistence by lazy { DesktopPersistence() }
+    val options = DesktopPlayerOptions(persistence)
 
     override val animatedCanvas = MutableStateFlow(true)
+    override val showTotalDuration = options.showTotalDuration
+    override val hideLyricsPreview = options.hideLyricsPreview
     override val audioQualityCellular = MutableStateFlow(AudioQuality.LOSSLESS)
     override val audioQualityWifi = MutableStateFlow(AudioQuality.LOSSLESS)
     // The appearance setting routed into the player, exactly as hideVolumeBar is.

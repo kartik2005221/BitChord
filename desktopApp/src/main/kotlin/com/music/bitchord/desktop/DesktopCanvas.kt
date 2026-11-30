@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.music.bitchord.data.model.Song
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +138,11 @@ object DesktopCanvasClient {
      * motion cover must never be mistaken for a Spotify Canvas. No Spotify session
      * means no request, and a missing clip simply leaves the static album artwork.
      */
-    suspend fun lookupSpotify(song: Song): DesktopCanvasArtwork? {
+    internal suspend fun lookupSpotify(
+        song: Song,
+        search: suspend (String, String, String?) -> DesktopCanvasArtwork? = DesktopSpotifyCanvas::search,
+    ): DesktopCanvasArtwork? {
+        if (!DesktopPlayerSettings.options.spotifyCanvasEnabled.value) return null
         if (DesktopSpotifyToken.cookie().isBlank()) return null
         if (song.videoId.isBlank() && (song.localUri != null || song.localPath != null)) return null
         val title = song.title.cleanedForCanvas()
@@ -154,11 +159,17 @@ object DesktopCanvasClient {
         // external, so a timeout/401/temporary miss must not poison the next retry.
         val key = "spotify|song|${song.videoId}|${title}|${artist}"
         return gate.withLock {
+            if (!DesktopPlayerSettings.options.spotifyCanvasEnabled.value) return@withLock null
             synchronized(cache) { cache[key]?.artwork }?.let { return@withLock it }
             val found = withContext(Dispatchers.IO) {
-                runCatching { DesktopSpotifyCanvas.search(title, artist, album) }
-                    .onFailure { DesktopTrackLog.log("canvas: Spotify lookup failed (${it.message})") }
-                    .getOrNull()
+                try {
+                    search(title, artist, album)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    DesktopTrackLog.log("canvas: Spotify lookup failed (${failure.message})")
+                    null
+                }
             }?.takeIf {
                 it.source == DesktopCanvasSource.SPOTIFY && it.matches(title, artist, null)
             }
