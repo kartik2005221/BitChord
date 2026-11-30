@@ -105,7 +105,7 @@ class DesktopPipNativeTest {
                     LaunchedEffect(Unit) {
                         lyrics.follow(snapshotFlow {
                             DesktopLyricsRequest(model.value.song, 180000, true, false, false, emptySet(), emptyList(), null)
-                        }, currentTrack = { model.value.song?.videoId }, lookup = { song, _, _ ->
+                        }, currentTrack = { model.value.song?.videoId }, lookup = { song, _, _, _ ->
                             lookups += song.videoId
                             if (song.videoId == "second") secondLyrics.await()
                             Result.success(DesktopLyrics("fixture", listOf(

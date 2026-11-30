@@ -1,5 +1,7 @@
 package com.music.bitchord.desktop
 
+import com.music.bitchord.data.lyrics.LrcLib
+import com.music.bitchord.data.lyrics.LyricLine
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,8 +21,8 @@ import java.nio.file.Path
  * The second is what every other player writes, so it is the fallback rather than the exception —
  * which also means a library tagged by something else is read correctly here.
  *
- * Never throws. A file that is not one of the three containers, or is one and has no lyrics in it,
- * is a null, and the caller falls back to the network.
+ * MP3 uses the ID3v2 USLT (or ULT) field, which can contain either plain lyrics or LRC.
+ * An unsupported or empty tag yields null.
  */
 internal object DesktopEmbeddedLyrics {
 
@@ -67,7 +69,7 @@ internal object DesktopEmbeddedLyrics {
     }
 
     /**
-     * The raw LRC text in [head], whichever of the three containers it is.
+     * The raw lyrics in [head], from any supported container.
      *
      * Split from [read] so the parsing can be checked against bytes a tagger just produced — the
      * round trip is the only thing that proves a reader and a writer agree.
@@ -77,9 +79,122 @@ internal object DesktopEmbeddedLyrics {
             head.startsWith(FLAC_MAGIC) -> flac(head)
             head.startsWith(MATROSKA_MAGIC) -> matroska(head)
             head.isMp4() -> mp4(head)
+            head.startsWith(ID3_MAGIC) -> id3(head)
             else -> null
         }
         return found?.takeIf(String::isNotBlank)
+    }
+
+    internal fun linesOf(raw: String): List<LyricLine>? {
+        val text = raw.removePrefix("\uFEFF")
+        LrcLib.parseLrc(text).takeIf { lines -> lines.any { it.text.isNotBlank() } }?.let { return it }
+        return text.lineSequence().map(String::trim).filter(String::isNotEmpty)
+            .filterNot { LRC_HEADER.matches(it) || EMPTY_LRC_CUE.matches(it) }
+            .map { LyricLine(0L, it) }.toList().takeIf(List<LyricLine>::isNotEmpty)
+    }
+
+    // ── MP3 / ID3v2 ──────────────────────────────────────────────────────
+
+    private fun id3(head: ByteArray): String? {
+        if (head.size < 10) return null
+        val version = head[3].toInt() and 0xFF
+        val flags = head[5].toInt() and 0xFF
+        if (version !in 2..4 || (version == 2 && flags and 0x40 != 0)) return null
+        val length = synchsafe(head, 6) ?: return null
+        if (length > head.size - 10) return null
+        val rawTag = head.copyOfRange(10, 10 + length)
+        val tag = if (version < 4 && flags and 0x80 != 0) deUnsync(rawTag) else rawTag
+        var offset = 0
+        if (version >= 3 && flags and 0x40 != 0) {
+            if (tag.size < 4) return null
+            val extendedSize = if (version == 4) synchsafe(tag, 0)?.toLong() ?: return null
+                else readU32(tag, 0) + 4
+            if (extendedSize !in 6L..tag.size.toLong()) return null
+            offset = extendedSize.toInt()
+        }
+        val idLength = if (version == 2) 3 else 4
+        val frameHeader = if (version == 2) 6 else 10
+        val wanted = if (version == 2) "ULT" else "USLT"
+        while (offset + frameHeader <= tag.size && tag[offset] != 0.toByte()) {
+            val frameId = String(tag, offset, idLength, Charsets.ISO_8859_1)
+            val sizeAt = offset + idLength
+            val lengthOnDisk = when (version) {
+                2 -> readU32(tag, sizeAt - 1) and 0xFFFFFFL
+                3 -> readU32(tag, sizeAt)
+                else -> synchsafe(tag, sizeAt)?.toLong() ?: return null
+            }
+            val format = if (version == 2) 0 else tag[offset + 9].toInt() and 0xFF
+            val start = offset + frameHeader
+            if (lengthOnDisk !in 1L..(tag.size - start).toLong()) return null
+            offset = start + lengthOnDisk.toInt()
+            if (frameId != wanted) continue
+            if ((version == 3 && format and 0xC0 != 0) || (version == 4 && format and 0x0C != 0)) continue
+
+            val payload = tag.copyOfRange(start, offset)
+            val bytes = if (version == 4 && (flags and 0x80 != 0 || format and 0x02 != 0)) {
+                deUnsync(payload)
+            } else {
+                payload
+            }
+            var prefix = 0
+            if (version == 3 && format and 0x20 != 0 || version == 4 && format and 0x40 != 0) prefix++
+            if (version == 4 && format and 0x01 != 0) prefix += 4
+            uslt(bytes, prefix)?.let { return it }
+        }
+        return null
+    }
+
+    /** Encoding byte, three language bytes, terminated description, then the lyrics. */
+    private fun uslt(bytes: ByteArray, from: Int): String? {
+        if (bytes.size - from < 5) return null
+        val encoding = bytes[from].toInt()
+        val description = from + 4
+        val width = if (encoding == 1 || encoding == 2) 2 else 1
+        var at = description
+        while (at + width <= bytes.size) {
+            if (bytes[at] == 0.toByte() && (width == 1 || bytes[at + 1] == 0.toByte())) break
+            at += width
+        }
+        at += width
+        if (at >= bytes.size || (bytes.size - at) % width != 0) return null
+        val charset = when (encoding) {
+            0 -> Charsets.ISO_8859_1
+            1 -> when {
+                utf16Bom(bytes, at) -> Charsets.UTF_16
+                utf16Bom(bytes, description) && bytes[description] == 0xFF.toByte() -> Charsets.UTF_16LE
+                else -> Charsets.UTF_16BE
+            }
+            2 -> Charsets.UTF_16BE
+            3 -> Charsets.UTF_8
+            else -> return null
+        }
+        return String(bytes, at, bytes.size - at, charset).trimEnd('\u0000').takeIf(String::isNotBlank)
+    }
+
+    private fun utf16Bom(bytes: ByteArray, at: Int): Boolean =
+        at + 1 < bytes.size && ((bytes[at] == 0xFE.toByte() && bytes[at + 1] == 0xFF.toByte()) ||
+            (bytes[at] == 0xFF.toByte() && bytes[at + 1] == 0xFE.toByte()))
+
+    private fun synchsafe(bytes: ByteArray, at: Int): Int? {
+        var result = 0
+        for (index in at until at + 4) {
+            val byte = bytes[index].toInt() and 0xFF
+            if (byte >= 0x80) return null
+            result = (result shl 7) or byte
+        }
+        return result
+    }
+
+    private fun deUnsync(bytes: ByteArray): ByteArray {
+        val result = ByteArray(bytes.size)
+        var written = 0
+        var index = 0
+        while (index < bytes.size) {
+            result[written++] = bytes[index]
+            if (bytes[index] == 0xFF.toByte() && bytes.getOrNull(index + 1) == 0.toByte()) index++
+            index++
+        }
+        return result.copyOf(written)
     }
 
     // ── MP4 / M4A ────────────────────────────────────────────────────────
@@ -270,6 +385,9 @@ internal object DesktopEmbeddedLyrics {
     internal const val WORD_LYRICS_FIELD = "BITCHORD_LYRICS"
 
     private const val FLAC_VORBIS_COMMENT = 4
+    private val ID3_MAGIC = "ID3".toByteArray(StandardCharsets.US_ASCII)
+    private val EMPTY_LRC_CUE = Regex("""(?:\[\d+:\d+(?:[.:]\d+)?]\s*)+""")
+    private val LRC_HEADER = Regex("""\[[A-Za-z][A-Za-z0-9_-]*:.*]""")
     private val FLAC_MAGIC = "fLaC".toByteArray(StandardCharsets.US_ASCII)
     private val MATROSKA_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     private val DATA_ATOM = "data".toByteArray(StandardCharsets.ISO_8859_1)

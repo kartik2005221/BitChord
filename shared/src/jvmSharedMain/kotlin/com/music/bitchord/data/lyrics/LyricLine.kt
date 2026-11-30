@@ -651,3 +651,8 @@ private const val GROW_BLOOM_LONG = 1.1f
 /** A word held this long lifts as far as it is going to. */
 private const val GROW_LIFT_PACE_MS = 2_000f
 private const val GROW_LIFT_FLOOR = 0.3f
+
+/** Real line or word timecodes, including a lyric beginning at zero with an explicit end. */
+fun List<LyricLine>.hasTimedLyrics(): Boolean = any {
+    !it.isGap && (it.isWordSynced || it.timeMs > 0L || (it.sungUntilMs ?: 0L) > it.timeMs)
+}

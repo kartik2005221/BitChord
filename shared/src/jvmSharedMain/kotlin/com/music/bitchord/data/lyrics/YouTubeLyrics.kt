@@ -1,6 +1,7 @@
 package com.music.bitchord.data.lyrics
 
 import com.music.bitchord.data.innertube.Innertube
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -14,31 +15,81 @@ import kotlinx.serialization.json.longOrNull
 object YouTubeMusicLyrics {
     suspend fun lyrics(videoId: String): List<LyricLine>? = withContext(Dispatchers.IO) {
         if (!YOUTUBE_ID.matches(videoId)) return@withContext null
-        val next = runCatching { Innertube.next(videoId) }.getOrNull() ?: return@withContext null
-        val endpoint = next.objectsNamed("tabRenderer")
-            .firstOrNull { it.youtubeStrings().any { text -> text.equals("Lyrics", ignoreCase = true) } }
-            ?.objectsNamed("browseEndpoint")?.firstOrNull()
-            ?: next.objectsNamed("tabRenderer").drop(1).firstNotNullOfOrNull {
-                it.objectsNamed("browseEndpoint").firstOrNull()
-            }
-            ?: return@withContext null
-        val browseId = (endpoint["browseId"] as? JsonPrimitive)?.contentOrNull
-            ?: return@withContext null
-        val params = (endpoint["params"] as? JsonPrimitive)?.contentOrNull
-        val page = runCatching { Innertube.browse(browseId, params) }.getOrNull() ?: return@withContext null
-        val shelf = page.objectsNamed("musicDescriptionShelfRenderer").firstOrNull()
-            ?: return@withContext null
-        val text = shelf["description"]?.youtubeStrings()?.joinToString("").orEmpty().trim()
-        text.lineSequence().map(String::trim).filter(String::isNotEmpty)
-            .map { LyricLine(0L, it) }.toList().takeIf { it.isNotEmpty() }
+        val next = youtubeLyricsResponse { Innertube.next(videoId) } ?: return@withContext null
+        val endpoint = lyricsBrowseEndpoint(next) ?: return@withContext null
+        val browseId = endpoint.string("browseId") ?: return@withContext null
+        val params = endpoint.string("params")
+        youtubeMusicLyrics(
+            mobile = { Innertube.browseTimedLyrics(browseId, params) },
+            web = { Innertube.browse(browseId, params) },
+        )
     }
 }
+
+internal fun lyricsBrowseEndpoint(next: JsonObject): JsonObject? =
+    next.objectsNamed("tabRenderer").firstNotNullOfOrNull { tab ->
+        val title = tab["title"]?.youtubeStrings().orEmpty().joinToString("")
+        tab.objectsNamed("browseEndpoint").firstOrNull {
+            it.string("browseId")?.let { id ->
+                id.startsWith("MPLY") || title.equals("Lyrics", ignoreCase = true)
+            } == true
+        }
+    }
+
+internal suspend fun youtubeMusicLyrics(
+    mobile: suspend () -> JsonObject,
+    web: suspend () -> JsonObject,
+): List<LyricLine>? {
+    val mobilePage = youtubeLyricsResponse(mobile)
+    mobilePage?.let(::timedLyrics)?.let { return it }
+    mobilePage?.let(::plainLyrics)?.let { return it }
+    return youtubeLyricsResponse(web)?.let(::plainLyrics)
+        ?: mobilePage?.let(::timedLyricsData)?.mapNotNull { row ->
+            (row as? JsonObject)?.string("lyricLine")?.trim()?.takeIf(String::isNotEmpty)?.let { LyricLine(0, it) }
+        }?.takeIf(List<LyricLine>::isNotEmpty)
+}
+
+internal fun timedLyrics(page: JsonObject): List<LyricLine>? =
+    timedLyricsData(page)?.mapNotNull { row ->
+        val line = row as? JsonObject ?: return@mapNotNull null
+        val text = line.string("lyricLine")?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        val cue = line["cueRange"] as? JsonObject ?: return@mapNotNull null
+        val start = cue.string("startTimeMilliseconds")?.toLongOrNull()?.takeIf { it >= 0 }
+            ?: return@mapNotNull null
+        val end = cue.string("endTimeMilliseconds")?.toLongOrNull()?.takeIf { it > start }
+        LyricLine(start, text, sungUntilMs = end)
+    }?.sortedBy(LyricLine::timeMs)?.takeIf(List<LyricLine>::hasTimedLyrics)
+
+internal fun plainLyrics(page: JsonObject): List<LyricLine>? =
+    page.objectsNamed("musicDescriptionShelfRenderer").firstNotNullOfOrNull { shelf ->
+        shelf["description"]?.youtubeStrings()?.joinToString("").orEmpty()
+            .lineSequence().map(String::trim).filter(String::isNotEmpty)
+            .map { LyricLine(0L, it) }.toList().takeIf(List<LyricLine>::isNotEmpty)
+    }
+
+private fun timedLyricsData(page: JsonElement): JsonArray? = when (page) {
+    is JsonObject -> (page["timedLyricsData"] as? JsonArray)
+        ?: page.values.firstNotNullOfOrNull(::timedLyricsData)
+    is JsonArray -> page.firstNotNullOfOrNull(::timedLyricsData)
+    else -> null
+}
+
+private fun JsonObject.string(name: String): String? = (get(name) as? JsonPrimitive)?.contentOrNull
+
+private suspend fun youtubeLyricsResponse(fetch: suspend () -> JsonObject): JsonObject? =
+    try {
+        fetch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 
 /** Timed YouTube transcript/captions for the exact playing video. */
 object YouTubeTranscriptLyrics {
     suspend fun lyrics(videoId: String): List<LyricLine>? = withContext(Dispatchers.IO) {
         if (!YOUTUBE_ID.matches(videoId)) return@withContext null
-        val response = runCatching { Innertube.transcript(videoId) }.getOrNull()
+        val response = youtubeLyricsResponse { Innertube.transcript(videoId) }
             ?: return@withContext null
         response.objectsNamed("transcriptCueRenderer").mapNotNull { cue ->
             val start = (cue["startOffsetMs"] as? JsonPrimitive)?.longOrNull

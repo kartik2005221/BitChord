@@ -39,9 +39,8 @@ internal class DesktopLyricsSession {
     suspend fun follow(
         requests: Flow<DesktopLyricsRequest>,
         currentTrack: () -> String?,
-        lookup: suspend (Song, Long, String?) -> Result<DesktopLyrics> = { song, length, only ->
-            DesktopLyricsClient.lookup(song, length, only)
-        },
+        lookup: suspend (Song, Long, String?, (DesktopLyrics) -> Unit) -> Result<DesktopLyrics> =
+            DesktopLyricsClient::lookup,
         onLoaded: (String, DesktopLyrics) -> Unit = { _, _ -> },
     ) {
         var durationTrack: String? = null
@@ -63,9 +62,15 @@ internal class DesktopLyricsSession {
                 return@collectLatest
             }
             state = state.copy(loading = true)
-            // Wait for a useful duration; a zero-length database match can select a wrong song.
-            if (request.durationMs <= 0) return@collectLatest
-            val result = lookup(song, request.durationMs, request.only)
+            // Wait for an engine duration before network matching. Local tags can be shown immediately.
+            if (request.durationMs <= 0 && (request.only != null || (song.localPath == null && song.localUri == null))) {
+                return@collectLatest
+            }
+            val result = lookup(song, request.durationMs, request.only) { embedded ->
+                if (currentTrack() == song.videoId) {
+                    state = DesktopLyricsSnapshot(song.videoId, result = embedded, loading = true)
+                }
+            }
             currentCoroutineContext().ensureActive()
             if (currentTrack() != song.videoId) return@collectLatest
             result.fold(
@@ -73,7 +78,11 @@ internal class DesktopLyricsSession {
                     state = DesktopLyricsSnapshot(song.videoId, result = lyrics)
                     onLoaded(song.videoId, lyrics)
                 },
-                onFailure = { state = DesktopLyricsSnapshot(song.videoId, error = it.message ?: "Lyrics unavailable") },
+                onFailure = {
+                    if (request.durationMs > 0) {
+                        state = DesktopLyricsSnapshot(song.videoId, error = it.message ?: "Lyrics unavailable")
+                    }
+                },
             )
         }
     }

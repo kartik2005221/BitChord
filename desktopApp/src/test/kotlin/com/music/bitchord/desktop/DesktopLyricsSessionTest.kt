@@ -19,7 +19,7 @@ class DesktopLyricsSessionTest {
         val releaseOld = CompletableDeferred<Unit>()
         val loaded = mutableListOf<String>()
         val job = launch {
-            session.follow(requests, { requests.value.song?.videoId }, lookup = { song, _, _ ->
+            session.follow(requests, { requests.value.song?.videoId }, lookup = { song, _, _, _ ->
                 if (song.videoId == "first") {
                     started.complete(Unit)
                     // Providers can absorb cancellation or return a Result after cleanup.
@@ -44,7 +44,7 @@ class DesktopLyricsSessionTest {
         val session = DesktopLyricsSession()
         val lengths = mutableListOf<Pair<String, Long>>()
         val job = launch {
-            session.follow(requests, { requests.value.song?.videoId }, lookup = { song, length, _ ->
+            session.follow(requests, { requests.value.song?.videoId }, lookup = { song, length, _, _ ->
                 lengths += song.videoId to length
                 result(song.videoId)
             })
@@ -74,7 +74,7 @@ class DesktopLyricsSessionTest {
         val session = DesktopLyricsSession()
         val providers = mutableListOf<String?>()
         val job = launch {
-            session.follow(requests, { requests.value.song?.videoId }, lookup = { _, _, only ->
+            session.follow(requests, { requests.value.song?.videoId }, lookup = { _, _, only, _ ->
                 providers += only
                 if (only == "missing") Result.failure(IllegalStateException("No words found")) else result("New words")
             })
@@ -94,4 +94,32 @@ class DesktopLyricsSessionTest {
             assertEquals(DesktopLyricsSnapshot(), session.state)
         } finally { job.cancelAndJoin() }
     }
+    @Test fun `plain local preview remains visible until the timed result arrives`() = runBlocking {
+        val requests = MutableStateFlow(request())
+        val session = DesktopLyricsSession()
+        val resume = CompletableDeferred<Unit>()
+        val plain = DesktopLyrics("Downloaded", listOf(LyricLine(0, "local")))
+        val synced = DesktopLyrics("YouTube Music", listOf(LyricLine(0, "timed", sungUntilMs = 500L)))
+        val job = launch {
+            session.follow(requests, { "first" }, lookup = { _, _, _, preview ->
+                preview(plain)
+                resume.await()
+                Result.success(synced)
+            })
+        }
+        try {
+            await { session.state.result == plain }
+            assertTrue(session.state.loading)
+            resume.complete(Unit)
+            await { session.state.result == synced }
+            assertFalse(session.state.loading)
+            assertEquals(synced, preferredEmbeddedLyrics(plain, synced))
+            assertEquals(plain, preferredEmbeddedLyrics(plain, plain.copy(source = "Genius")))
+            assertEquals(plain, preferredEmbeddedLyrics(plain, null))
+        } finally {
+            resume.complete(Unit)
+            job.cancelAndJoin()
+        }
+    }
+
 }
