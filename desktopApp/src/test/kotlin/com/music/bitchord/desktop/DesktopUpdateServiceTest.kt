@@ -17,9 +17,9 @@ class DesktopUpdateServiceTest {
             var progress=0L
             val downloader=DesktopUpdateDownloader { ByteArrayInputStream(content) }
             val ready=downloader.download(release(),dir) { n,_ -> progress=n }
-            assertEquals(content.size.toLong(),progress); assertContentEquals(content,Files.readAllBytes(ready))
+            assertEquals(content.size.toLong(),progress); assertContentEquals(content,Files.readAllBytes(ready.file))
             assertFailsWith<IllegalArgumentException> { downloader.download(release("0".repeat(64)),dir) {_,_->} }
-            assertTrue(Files.exists(ready)) // A failed retry must preserve a prior verified package.
+            assertTrue(Files.exists(ready.file)) // A failed retry must preserve a prior verified package.
             assertFailsWith<IllegalArgumentException> { DesktopUpdateDownloader { ByteArrayInputStream(content.copyOf(32)) }.download(release(),dir) {_,_->} }
             assertFailsWith<IllegalStateException> { downloader.download(release(null),dir) {_,_->} }
             assertEquals(1L,Files.list(dir).use { it.count() })
