@@ -20,8 +20,6 @@ internal enum class DesktopSettingsSection {
     WINDOW_BEHAVIOR,
     LANGUAGE,
     ADVANCED,
-    APP_UPDATES,
-    ABOUT,
 }
 
 internal enum class DesktopSettingsCategory(
@@ -68,11 +66,6 @@ internal enum class DesktopSettingsCategory(
         "System tray, language and diagnostics",
         DesktopSettingsSection.WINDOW_BEHAVIOR, DesktopSettingsSection.LANGUAGE,
         DesktopSettingsSection.ADVANCED,
-    ),
-    ABOUT(
-        DesktopSettingsPage.ABOUT_SETTINGS, "about", "About",
-        "Version, updates and licenses",
-        DesktopSettingsSection.APP_UPDATES, DesktopSettingsSection.ABOUT,
     );
 
     val sections = sections.toList()

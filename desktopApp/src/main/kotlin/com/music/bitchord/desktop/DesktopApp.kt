@@ -5817,7 +5817,6 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                 DesktopSettingsPage.LYRICS_SETTINGS,
                                 DesktopSettingsPage.LIBRARY_SETTINGS,
                                 DesktopSettingsPage.DESKTOP_SETTINGS,
-                                DesktopSettingsPage.ABOUT_SETTINGS,
                                 -> DesktopSettingsScreen(
                                     updater = updater,
                                     category = DesktopSettingsCategory.forPage(settingsPage),
@@ -10249,13 +10248,6 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.APP_UPDATES -> if (updater != null) item(key = section.name) {
-                                SettingsGroup("App Updates") {
-                                    if (settingsRowVisible("App Updates", "version stable preview automatic check download")) {
-                                        DesktopUpdateSettings(updater)
-                                    }
-                                }
-                            }
                             DesktopSettingsSection.ADVANCED -> item(key = section.name) {
                                 SettingsGroup(DesktopStrings["advanced_options", "Advanced options"]) {
                                     SettingsToggle(
@@ -10266,10 +10258,20 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.ABOUT -> item(key = section.name) {
-                                if (settingsRowVisible(DesktopStrings["about", "About"], "Version GitHub Developer Discord Licenses")) {
-                                    DesktopSettingsFooter(onLicenses = onOpenLicenses)
-                                }
+                        }
+                    }
+                    if (category == null) {
+                        item(key = "updates_and_version") {
+                            if (updater != null && settingsRowVisible(
+                                    "App Updates",
+                                    "Automatically check for updates Check for Updates Open updater logs Official releases",
+                                )
+                            ) {
+                                DesktopUpdateSettings(updater)
+                            }
+                            val version = System.getProperty("bitchord.version") ?: "1.9.1"
+                            if (settingsRowVisible("BitChord $version", "Version GitHub Developer Discord Licenses")) {
+                                DesktopSettingsFooter(onLicenses = onOpenLicenses)
                             }
                         }
                     }
@@ -10306,7 +10308,6 @@ private fun desktopSettingsCategoryIcon(category: DesktopSettingsCategory): Imag
     DesktopSettingsCategory.LYRICS -> BitChordIcons.Lyrics
     DesktopSettingsCategory.LIBRARY -> Icons.Rounded.Folder
     DesktopSettingsCategory.DESKTOP -> Icons.Rounded.Settings
-    DesktopSettingsCategory.ABOUT -> Icons.Rounded.Info
 }
 
 /** The centered About footer, matching the Android-style version wordmark. */
