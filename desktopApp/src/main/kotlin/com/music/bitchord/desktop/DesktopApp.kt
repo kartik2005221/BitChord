@@ -7184,7 +7184,7 @@ internal fun DesktopSidebar(
                         }
                         DesktopSidebarItem(
                             DesktopPrimaryNavigationIcons.Radio, DesktopStrings["radio", "Radio"],
-                            !settingsOpen && destination == DesktopDestination.RADIO, collapsed = collapsed,
+                            sectionSelected && destination == DesktopDestination.RADIO, collapsed = collapsed,
                         ) {
                             onDestinationSelected(DesktopDestination.RADIO)
                         }
