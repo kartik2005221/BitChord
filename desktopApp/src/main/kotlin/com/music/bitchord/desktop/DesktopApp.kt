@@ -9875,7 +9875,7 @@ private fun DesktopSettingsScreen(
                                         options::setShowTotalDuration,
                                     )
                                     SettingsToggle(
-                                        DesktopStrings["hide_lyrics_preview", "Hide lyrics preview"],
+                                        DesktopStrings["hide_lyrics_preview", "Hide Lyrics Preview"],
                                         DesktopStrings["hide_lyrics_preview_subtitle", "Hide the preview on the player and Details panel"],
                                         hideLyricsPreview,
                                         options::setHideLyricsPreview,

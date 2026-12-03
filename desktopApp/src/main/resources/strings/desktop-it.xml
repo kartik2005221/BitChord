@@ -96,4 +96,12 @@
     <string name="d_off">Disattivato</string>
     <string name="d_ui_scale">Scala dell'interfaccia</string>
     <string name="d_ui_scale_subtitle">Ingrandisci o riduci testo, controlli e pannelli in BitChord.</string>
+    <string name="show_total_duration">Mostra la durata totale</string>
+    <string name="show_total_duration_subtitle">Mostra la durata del brano accanto al tempo trascorso</string>
+    <string name="hide_lyrics_preview">Nascondi anteprima del testo</string>
+    <string name="hide_lyrics_preview_subtitle">Nascondi l’anteprima nel lettore e nel pannello Dettagli</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">Mostra clip di Spotify nei dettagli di riproduzione quando la copertina animata è attiva</string>
+    <string name="d_reduce_animation">Riduci animazioni</string>
+    <string name="d_reduce_animation_subtitle">Riduci il movimento nel lettore e nell’interfaccia</string>
 </resources>

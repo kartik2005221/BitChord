@@ -96,4 +96,12 @@
     <string name="d_off">Kapalı</string>
     <string name="d_ui_scale">Arayüz ölçeği</string>
     <string name="d_ui_scale_subtitle">BitChord genelinde metinlerin, kontrollerin ve panellerin boyutunu ayarlayın.</string>
+    <string name="show_total_duration">Toplam süreyi göster</string>
+    <string name="show_total_duration_subtitle">Geçen sürenin yanında parça uzunluğunu göster</string>
+    <string name="hide_lyrics_preview">Şarkı sözü önizlemesini gizle</string>
+    <string name="hide_lyrics_preview_subtitle">Oynatıcıda ve ayrıntılar panelinde önizlemeyi gizle</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">Hareketli kapak açıkken oynatma ayrıntılarında Spotify kliplerini göster</string>
+    <string name="d_reduce_animation">Animasyonları azalt</string>
+    <string name="d_reduce_animation_subtitle">Oynatıcıda ve masaüstü arayüzünde hareketi azalt</string>
 </resources>

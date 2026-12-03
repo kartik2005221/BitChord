@@ -96,4 +96,12 @@
     <string name="d_off">オフ</string>
     <string name="d_ui_scale">UI の表示倍率</string>
     <string name="d_ui_scale_subtitle">BitChord 全体の文字、操作ボタン、パネルの大きさを変更します。</string>
+    <string name="show_total_duration">総再生時間を表示</string>
+    <string name="show_total_duration_subtitle">経過時間の横に曲の長さを表示します</string>
+    <string name="hide_lyrics_preview">歌詞のプレビューを非表示</string>
+    <string name="hide_lyrics_preview_subtitle">プレーヤーと詳細パネルのプレビューを非表示にします</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">アニメーションカバーが有効なとき再生詳細に Spotify のクリップを表示します</string>
+    <string name="d_reduce_animation">アニメーションを減らす</string>
+    <string name="d_reduce_animation_subtitle">プレーヤーとデスクトップ画面の動きを抑えます</string>
 </resources>

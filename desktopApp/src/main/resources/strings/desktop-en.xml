@@ -15,7 +15,7 @@
     <string name="d_animated_canvas">Animated canvas</string>
     <string name="show_total_duration">Show total duration</string>
     <string name="show_total_duration_subtitle">Show the track length beside elapsed time</string>
-    <string name="hide_lyrics_preview">Hide lyrics preview</string>
+    <string name="hide_lyrics_preview">Hide Lyrics Preview</string>
     <string name="hide_lyrics_preview_subtitle">Hide the preview on the player and Details panel</string>
     <string name="spotify_canvas">Spotify Canvas</string>
     <string name="spotify_canvas_subtitle">Show Spotify clips in Now Playing Details when Animated canvas is on</string>
