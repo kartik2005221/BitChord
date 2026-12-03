@@ -33,6 +33,7 @@ data class DesktopDownloadItem(
     /** The order it was asked for in, which is the order the queue reaches it in. */
     val sequence: Long,
     internal val likedOwner: String? = null,
+    internal val hasManualRequest: Boolean = false,
 )
 
 /**
@@ -87,7 +88,13 @@ object DesktopDownloadQueue {
         val id = song.videoId
         if (id.isBlank()) return
         synchronized(lock) {
-            if (id in pending || id in running) return
+            if (id in pending || id in running) {
+                val current = _active.value[id]
+                if (likedOwner == null && current?.likedOwner != null) {
+                    _active.update { it + (id to current.copy(hasManualRequest = true)) }
+                }
+                return
+            }
             if (likedOwner != null && _active.value.values.any {
                 it.likedOwner != null && it.state !is DesktopDownloadState.Failed
             }) return
@@ -117,9 +124,20 @@ object DesktopDownloadQueue {
         }
     }
 
-    internal fun cancelLiked(owner: String) {
+    internal fun cancelLiked(owner: String) = cancelLikedWhere(owner) { true }
+
+    internal fun cancelLiked(owner: String, videoId: String) = cancelLikedWhere(owner) { it == videoId }
+
+    internal fun reconcileLiked(owner: String, currentVideoIds: Set<String>) =
+        cancelLikedWhere(owner) { it !in currentVideoIds }
+
+    private fun cancelLikedWhere(owner: String, remove: (String) -> Boolean) {
         synchronized(lock) {
-            _active.value.values.filter { it.likedOwner == owner }.forEach { cancel(it.song.videoId) }
+            val removed = _active.value.values.filter { it.likedOwner == owner && remove(it.song.videoId) }
+            removed.forEach {
+                cancel(it.song.videoId)
+                if (it.hasManualRequest) enqueue(it.song)
+            }
         }
     }
 
@@ -143,7 +161,7 @@ object DesktopDownloadQueue {
         synchronized(lock) {
             val item = _active.value[videoId] ?: return
             if (videoId in pending || videoId in running) return
-            enqueue(item.song, item.likedOwner)
+            enqueue(item.song, item.likedOwner.takeUnless { item.hasManualRequest })
         }
     }
 
@@ -211,8 +229,8 @@ object DesktopDownloadQueue {
         synchronized(lock) {
             val id = item.song.videoId
             val current = _active.value
-            if (current[id]?.sequence != item.sequence) return@synchronized false
-            _active.value = if (state == null) current - id else current + (id to item.copy(state = state))
+            val row = current[id]?.takeIf { it.sequence == item.sequence } ?: return@synchronized false
+            _active.value = if (state == null) current - id else current + (id to row.copy(state = state))
             true
         }
 

@@ -873,6 +873,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     val playlistPinScope = DesktopPlaylistPinScope(activeAccountId, activeProfileId)
     val likedAccount = playlistPinScope.downloadOwner.takeIf { youtubeSignedIn && activeAccountId != null }
     val likedDownloadsEnabled = likedAccount != null && likedDownloadOwner == likedAccount
+    // A successful unlike can precede the refreshed server listing. Ignore the stale row until it disappears.
+    val removedLikedDownloads = remember(likedAccount, sessionRevision) { mutableSetOf<String>() }
 
     fun setLikedDownloadsEnabled(enabled: Boolean) {
         likedDownloadPreviewJob?.cancel()
@@ -929,17 +931,25 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             if (listing == null) {
                 likedDownloadMessage = "Could not load Liked Music. Try again when online."
             } else {
+                val listedIds = listing.songs.mapTo(HashSet(), Song::videoId)
+                removedLikedDownloads.retainAll(listedIds)
+                DesktopDownloadQueue.reconcileLiked(owner, listedIds - removedLikedDownloads)
                 val known = withContext(Dispatchers.IO) {
                     DesktopDownloadManager.verified(downloads).mapTo(HashSet(), Song::videoId)
                 }
                 val missing = listing.songs.distinctBy(Song::videoId).filter {
-                    it.videoId.isNotBlank() && it.videoId !in known && it.localPath == null
+                    it.videoId.isNotBlank() && it.videoId !in known && it.videoId !in removedLikedDownloads &&
+                        it.localPath == null
                 }
                 likedDownloadMessage = if (missing.isEmpty()) "Liked Music is available offline"
                     else "Saving liked songs · ${missing.size} missing"
                 var remaining = missing.size
                 for (song in missing) {
                     if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+                    if (song.videoId in removedLikedDownloads) {
+                        remaining--
+                        continue
+                    }
                     val active = DesktopDownloadQueue.active.value
                     if (song.videoId in active) {
                         remaining--
@@ -956,6 +966,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                         rows.values.none { it.likedOwner != null && it.state !is DesktopDownloadState.Failed }
                     }
                     if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+                    if (song.videoId in removedLikedDownloads) {
+                        remaining--
+                        continue
+                    }
                     DesktopDownloadQueue.enqueueLiked(song, owner)
                     DesktopDownloadQueue.active.first { rows ->
                         val item = rows[song.videoId]
@@ -1382,10 +1396,21 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
         persistence.saveLikedIds(likedIds)
         persistence.saveDislikedIds(dislikedIds)
+        val ratingAccount = likedAccount
+        val ratingGeneration = DesktopYouTubeAuth.sessionGeneration
         scope.launch {
             DesktopSearchClient.rate(song.videoId, status)
                 .onSuccess {
-                    if (likedDownloadsEnabled) {
+                    if (ratingAccount != null && ratingAccount == likedDownloadOwner &&
+                        ratingAccount == activeLikedDownloadOwner() && ratingGeneration == DesktopYouTubeAuth.sessionGeneration &&
+                        (song.videoId in likedIds) == (status == LikeStatus.LIKE)
+                    ) {
+                        if (status == LikeStatus.LIKE) {
+                            removedLikedDownloads.remove(song.videoId)
+                        } else {
+                            removedLikedDownloads.add(song.videoId)
+                            DesktopDownloadQueue.cancelLiked(ratingAccount, song.videoId)
+                        }
                         likedDownloadDebounce?.cancel()
                         likedDownloadDebounce = scope.launch {
                             delay(20_000L)
