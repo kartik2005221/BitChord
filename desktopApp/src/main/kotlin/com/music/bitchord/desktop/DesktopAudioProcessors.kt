@@ -1,5 +1,6 @@
 package com.music.bitchord.desktop
 
+import com.music.bitchord.playback.PeakLimiter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -62,6 +63,27 @@ internal class DesktopSpatialAudio(private val channels: Int, sampleRate: Int) {
 
     private companion object {
         const val DELAY_MS = 15
+    }
+}
+
+/** Linked stereo gain at the end of the PCM path, after EQ, mixing and stretching. */
+internal class DesktopSpatialLimiter {
+    private val peak = PeakLimiter()
+
+    fun configure(sampleRate: Int) = peak.configure(sampleRate)
+
+    fun process(samples: FloatArray, count: Int, spatialApplied: Boolean) {
+        if (!spatialApplied) {
+            peak.reset()
+            return
+        }
+        var index = 0
+        while (index + 1 < count) {
+            val gain = peak.gainFor(maxOf(abs(samples[index]), abs(samples[index + 1])))
+            samples[index] *= gain
+            samples[index + 1] *= gain
+            index += 2
+        }
     }
 }
 
