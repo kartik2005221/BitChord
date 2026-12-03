@@ -36,7 +36,12 @@ class Pointer(menu.NativeInput):
 
 
 def local_pin_y(shot):
-    ys = [y for y in range(410, 640) if shot.getpixel((65, y)) == menu.MAGENTA]
+    def is_fixture_magenta(y):
+        red, green, blue = shot.getpixel((65, y))[:3]
+        return red - green > 55 and red - blue > 35 and blue - green > 25
+
+    # The scroll fade and drag highlight tint the fixture artwork in the rail.
+    ys = [y for y in range(410, 675) if is_fixture_magenta(y)]
     return (ys[0] + ys[-1]) // 2 if len(ys) > 8 else None
 
 
