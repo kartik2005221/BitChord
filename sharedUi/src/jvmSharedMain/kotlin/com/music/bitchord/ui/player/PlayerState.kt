@@ -203,8 +203,13 @@ internal fun rememberPlayerArtwork(song: Song, remoteArt: String?, hidden: Boole
         }
         LaunchedEffect(art, sources) {
             val image = loadPlayerStill(sources, ImageBitmap::width) { source ->
+                // Coil's file URL mapper interprets Windows drive paths differently.
+                // A File keeps the native path intact on either desktop platform.
+                val data = if (source.url.startsWith("file:", ignoreCase = true)) {
+                    runCatching { java.io.File(java.net.URI(source.url)) }.getOrNull() ?: return@loadPlayerStill null
+                } else source.url
                 val request = ImageRequest.Builder(context)
-                    .data(source.url)
+                    .data(data)
                     .size(ART_PX)
                     .scale(Scale.FIT)
                     // Isolate the sleeve decode from the smaller palette/blur caches.
