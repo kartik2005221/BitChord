@@ -53,6 +53,20 @@ class DesktopPlaylistPinsTest {
     }
 
     @Test
+    fun pinDraggedAcrossSeveralRowsKeepsTheirRelativeOrder() {
+        val scope = assertNotNull(DesktopPlaylistPinScope.spotify("fixture"))
+        val first = DesktopPlaylistPin("first", "First", null, null)
+        val second = DesktopPlaylistPin("second", "Second", null, personal)
+        val hidden = DesktopPlaylistPin("hidden", "Hidden", null, brand)
+        val third = DesktopPlaylistPin("spotify:playlist:third", "Third", null, scope)
+        val pins = DesktopPlaylistPins(persistence)
+        listOf(first, hidden, second, third).forEach(pins::toggle)
+
+        pins.move(first, 2, personal, scope)
+        assertEquals(listOf(second, hidden, third, first), DesktopPlaylistPins(persistence).pins.value)
+    }
+
+    @Test
     fun keepsAccountRelativePlaylistPinsSeparateForEachProfile() {
         val personalPin = DesktopPlaylistPin("VLLM", "My liked music", null, personal)
         val brandPin = DesktopPlaylistPin("VLLM", "Brand liked music", null, brand)

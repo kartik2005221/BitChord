@@ -81,7 +81,7 @@ class DesktopPipUiTest {
         runOnIdle { assertEquals(1,plays);assertEquals(1,previous);assertEquals(1,next);assertEquals(1,seeks);blur.value=true }
         onNodeWithTag("pip-background-sharp").assertExists()
         onNodeWithTag("pip-background-prepared").assertDoesNotExist()
-        onNodeWithContentDescription("Hide lyrics").performClick()
+        onNodeWithContentDescription("Hide Lyrics Preview").performClick()
         onNodeWithTag("pip-lyrics").assertDoesNotExist()
         onNodeWithContentDescription("Show lyrics").performClick()
         onNodeWithTag("pip-lyrics").assertExists()

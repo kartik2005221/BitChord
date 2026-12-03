@@ -264,6 +264,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -503,7 +504,7 @@ internal fun desktopColorScheme(): androidx.compose.material3.ColorScheme {
 internal fun desktopTypography(mode: DesktopFontMode = DesktopFontSettings.mode): Typography =
     desktopSfProTypography(mode)
 
-private enum class DesktopDestination(val id: String, val label: String) {
+internal enum class DesktopDestination(val id: String, val label: String) {
     LISTEN_NOW("listen-now", "Home"),
     NEW("new", "New"),
     RADIO("radio", "Radio"),
@@ -636,6 +637,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     var libraryShowAll by remember { mutableStateOf<HomeShelf?>(null) }
     /** The places the window has visited, oldest first. */
     val navHistory = remember { mutableStateListOf<DesktopNavEntry>() }
+    val navForward = remember { mutableStateListOf<DesktopNavEntry>() }
     /** A restored destination does not count as a new visit. */
     val navRestoring = remember { arrayOfNulls<List<Any?>>(1) }
     /** Opens a song's menu at the pointer; set by the pages' menu host once it is in place. */
@@ -1438,7 +1440,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             (current.type != BrowseType.PLAYLIST || openedCollectionPinScope == currentPinScope(browseId)) &&
             (!browseId.startsWith(SPOTIFY_PAGE_PREFIX) || openedSpotifySession === spotifySession)
         ) {
-            showCollection(current)
+            showCollection(current, sidebarPin)
             return
         }
         showCollection(
@@ -2317,8 +2319,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    fun openPlaylist(playlist: DesktopPlaylist) {
-        showCollection(playlist.toCollection())
+    fun openPlaylist(playlist: DesktopPlaylist, sidebarPin: DesktopPlaylistPin? = null) {
+        showCollection(playlist.toCollection(), sidebarPin)
     }
 
     fun addToSelectedPlaylists(destinations: List<DesktopPlaylistDestination>) {
@@ -3385,7 +3387,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             browseId == LOCAL_DOWNLOADS_ID -> selectDestination(DesktopDestination.DOWNLOADS)
             browseId == LOCAL_MUSIC_ID -> selectDestination(DesktopDestination.LOCAL_MUSIC)
             browseId.startsWith(LOCAL_PLAYLIST_PREFIX) ->
-                playlists.firstOrNull { it.id == browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) }?.let(::openPlaylist)
+                playlists.firstOrNull { it.id == browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) }?.let { openPlaylist(it) }
             else -> openShelfItem(item)
         }
     }
@@ -4158,6 +4160,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 navRestoring[0] = null
                 when (desktopHistoryTransition(before.key == now.key, restoring, before.settings, now.settings)) {
                     DesktopHistoryTransition.RECORD -> {
+                        navForward.clear()
                         navHistory.add(before)
                         if (navHistory.size > NAV_HISTORY_LIMIT) navHistory.removeAt(0)
                     }
@@ -4170,22 +4173,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    /** Back to the parent Settings page, or the previous ordinary window destination. */
-    fun goBack() {
-        val parent = settingsParentForBack(overlays.settingsPage, settingsParents)
-        if (parent != null) {
-            Snapshot.withMutableSnapshot {
-                settingsParents.removeLast()
-                overlays.settingsPage = parent
-            }
-            return
-        }
-        val entryIndex = desktopBackIndex(navHistory, here().key) { it.key }
-        if (entryIndex < 0) return
-        val entry = navHistory[entryIndex]
+    fun restoreNavigation(entry: DesktopNavEntry, changeHistory: () -> Unit) {
         navRestoring[0] = entry.key
         Snapshot.withMutableSnapshot {
-            navHistory.subList(entryIndex, navHistory.size).clear()
+            changeHistory()
             destination = entry.destination
             overlays.replay = entry.replay
             settingsParents.clear()
@@ -4225,6 +4216,34 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 }
             }
         }
+    }
+
+    /** Back to the parent Settings page, or the previous ordinary window destination. */
+    fun goBack() {
+        val parent = settingsParentForBack(overlays.settingsPage, settingsParents)
+        if (parent != null) {
+            Snapshot.withMutableSnapshot {
+                settingsParents.removeLast()
+                overlays.settingsPage = parent
+            }
+            return
+        }
+        val entryIndex = desktopBackIndex(navHistory, here().key) { it.key }
+        if (entryIndex < 0) return
+        val entry = navHistory[entryIndex]
+        restoreNavigation(entry) {
+            navForward.add(here())
+            navHistory.subList(entryIndex, navHistory.size).clear()
+        }
+    }
+
+    fun goForward(): Boolean {
+        val entry = navForward.lastOrNull() ?: return false
+        restoreNavigation(entry) {
+            navHistory.add(here())
+            navForward.removeLast()
+        }
+        return true
     }
 
     fun changeLibraryDrillDown(next: DesktopLibraryDrillDown?) {
@@ -4953,6 +4972,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                     true
                                 }
                                 Key.DirectionLeft -> event.isAltPressed && goBackFromSidebar()
+                                Key.DirectionRight -> event.isAltPressed && !shortcutBlockedByModal && goForward()
                                 // One layer at a time, innermost first. A text editor is a layer too:
                                 // Escape leaves it without navigating away, then keyboard shortcuts
                                 // immediately belong to the app again.
@@ -5062,7 +5082,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             dismissDrawer()
                             val local = playlists.firstOrNull { it.id == pin.browseId }
                             if (local != null) {
-                                openPlaylist(local)
+                                openPlaylist(local, pin)
                             } else {
                                 openCollection(
                                     pin.browseId,
@@ -5076,8 +5096,9 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             playlistPins.move(pin, delta, playlistPinScope, spotifyPinScope)
                         },
                         localPlaylists = playlists,
-                        openedCollectionId = openedCollection?.browseId
-                            ?.takeIf { openedCollectionPinScope == currentPinScope(it) },
+                        openedPin = openedSidebarPin?.takeIf {
+                            openedCollection?.browseId?.removePrefix("VL") == it.identity.first
+                        }?.copy(scope = openedCollectionPinScope),
                         accountName = activeAccount?.name?.takeIf(String::isNotBlank) ?: "Sign in",
                         accountAvatar = activeAccount?.avatar
                             ?: activeAccount?.profiles?.firstOrNull()?.avatar,
@@ -5828,7 +5849,6 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                 DesktopSettingsPage.LYRICS_SETTINGS,
                                 DesktopSettingsPage.LIBRARY_SETTINGS,
                                 DesktopSettingsPage.DESKTOP_SETTINGS,
-                                DesktopSettingsPage.ABOUT_SETTINGS,
                                 -> DesktopSettingsScreen(
                                     updater = updater,
                                     category = DesktopSettingsCategory.forPage(settingsPage),
@@ -7016,7 +7036,7 @@ internal fun DesktopToolbarButton(
 }
 
 @Composable
-private fun DesktopSidebar(
+internal fun DesktopSidebar(
     collapsed: Boolean,
     onToggleCollapse: () -> Unit,
     destination: DesktopDestination,
@@ -7033,7 +7053,7 @@ private fun DesktopSidebar(
     onOpenPinnedPlaylist: (DesktopPlaylistPin) -> Unit,
     onUnpinPlaylist: (DesktopPlaylistPin) -> Unit,
     onMovePinnedPlaylist: (DesktopPlaylistPin, Int) -> Unit,
-    openedCollectionId: String?,
+    openedPin: DesktopPlaylistPin?,
     accountName: String,
     accountAvatar: String?,
     showAccountInSidebar: Boolean,
@@ -7144,6 +7164,11 @@ private fun DesktopSidebar(
                 localPlaylists.filterNot { it.id in ids }
             }
             val playlistNavState = rememberLazyListState()
+            val visiblePin = openedPin?.let { origin ->
+                pinnedPlaylists.firstOrNull { it.identity == origin.identity }
+            }.takeUnless { settingsOpen }
+            val sectionSelected = !settingsOpen && visiblePin == null
+            var pinDrag by remember(pinnedPlaylists, collapsed) { mutableStateOf<SidebarPinDrag?>(null) }
             LazyColumn(
                 state = playlistNavState,
                 modifier = Modifier.fillMaxWidth().weight(1f).desktopTopScrollFade(playlistNavState),
@@ -7151,10 +7176,10 @@ private fun DesktopSidebar(
             ) {
                 item(key = "destinations") {
                     Column {
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Home, DesktopStrings["home", "Home"], !settingsOpen && destination == DesktopDestination.LISTEN_NOW, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Home, DesktopStrings["home", "Home"], sectionSelected && destination == DesktopDestination.LISTEN_NOW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LISTEN_NOW)
                         }
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", !settingsOpen && destination == DesktopDestination.NEW, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", sectionSelected && destination == DesktopDestination.NEW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.NEW)
                         }
                         DesktopSidebarItem(
@@ -7164,33 +7189,33 @@ private fun DesktopSidebar(
                             onDestinationSelected(DesktopDestination.RADIO)
                         }
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.Search, "Search",
-                            !settingsOpen && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
+                            sectionSelected && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.SEARCH)
                         }
                         // Match the mobile tab bar glyphs; Library and Spotify remain independent destinations.
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Library, "Library", !settingsOpen && destination == DesktopDestination.LIBRARY, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Library, "Library", sectionSelected && destination == DesktopDestination.LIBRARY, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LIBRARY)
                         }
                         Spacer(Modifier.height(6.dp))
                         HorizontalDivider(color = desktopChromeDivider())
                         Spacer(Modifier.height(12.dp))
-                        DesktopSidebarItem(BitChordIcons.Clock, "History", !settingsOpen && destination == DesktopDestination.HISTORY, collapsed = collapsed) {
+                        DesktopSidebarItem(BitChordIcons.Clock, "History", sectionSelected && destination == DesktopDestination.HISTORY, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.HISTORY)
                         }
                         val queued by DesktopDownloadQueue.active.collectAsState()
                         DesktopSidebarItem(
                             BitChordIcons.Download,
                             if (queued.isEmpty()) "Downloads" else "Downloads · ${queued.size}",
-                            !settingsOpen && destination == DesktopDestination.DOWNLOADS,
+                            sectionSelected && destination == DesktopDestination.DOWNLOADS,
                             collapsed = collapsed,
                         ) {
                             onDestinationSelected(DesktopDestination.DOWNLOADS)
                         }
-                        DesktopSidebarItem(BitChordIcons.Library, "Local Music", !settingsOpen && destination == DesktopDestination.LOCAL_MUSIC, collapsed = collapsed) {
+                        DesktopSidebarItem(BitChordIcons.Library, "Local Music", sectionSelected && destination == DesktopDestination.LOCAL_MUSIC, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LOCAL_MUSIC)
                         }
                         DesktopSidebarItem(
-                            BitChordIcons.Library, "Spotify", !settingsOpen && destination == DesktopDestination.SPOTIFY,
+                            BitChordIcons.Library, "Spotify", sectionSelected && destination == DesktopDestination.SPOTIFY,
                             collapsed = collapsed, logo = SharedUiRes.drawable.spotify_logo,
                         ) {
                             onDestinationSelected(DesktopDestination.SPOTIFY)
@@ -7213,7 +7238,27 @@ private fun DesktopSidebar(
                 itemsIndexed(pinnedPlaylists, key = { _, pin -> "pin:${pin.browseId}" }) { index, pin ->
                     DesktopPinnedPlaylistRow(
                         pin = pin,
-                        selected = !settingsOpen && openedCollectionId?.removePrefix("VL") == pin.identity.first,
+                        selected = visiblePin?.identity == pin.identity,
+                        dropIndicator = pinDrag?.let { SidebarPinDropIndicator.at(index, it.source, it.target) },
+                        onDrag = { delta ->
+                            val drag = pinDrag ?: SidebarPinDrag(index, index, 0f)
+                            if (drag.source == index) {
+                                val distance = drag.distance + delta
+                                val spacing = playlistNavState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == "pin:${pin.browseId}" }?.size ?: 0
+                                val target = if (spacing > 0) {
+                                    (index + kotlin.math.round(distance / spacing).toInt()).coerceIn(pinnedPlaylists.indices)
+                                } else index
+                                pinDrag = drag.copy(target = target, distance = distance)
+                            }
+                        },
+                        onDragFinished = { commit ->
+                            val drag = pinDrag
+                            pinDrag = null
+                            if (commit && drag != null && drag.source == index && drag.target != index) {
+                                onMovePinnedPlaylist(pin, drag.target - index)
+                            }
+                        },
                         collapsed = collapsed,
                         onOpen = { onOpenPinnedPlaylist(pin) },
                         onUnpin = { onUnpinPlaylist(pin) },
@@ -7239,14 +7284,14 @@ private fun DesktopSidebar(
                         DesktopSidebarItem(
                             Icons.AutoMirrored.Rounded.PlaylistPlay,
                             playlist.title,
-                            !settingsOpen && openedCollectionId == playlist.browseId,
+                            false,
                         ) { onOpenAccountPlaylist(playlist) }
                     }
                     items(unpinnedLocalPlaylists, key = { "local:${it.id}" }) { playlist ->
                         DesktopSidebarItem(
                             Icons.AutoMirrored.Rounded.PlaylistPlay,
                             playlist.title,
-                            !settingsOpen && openedCollectionId == playlist.id,
+                            false,
                         ) { onOpenLocalPlaylist(playlist) }
                     }
                     if (accountPlaylists.isEmpty() && localPlaylists.isEmpty() && pinnedPlaylists.isEmpty()) {
@@ -7335,7 +7380,7 @@ private fun DesktopSidebarItem(
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (selected) DesktopTheme.palette.navSelectedSurface else Color.Transparent)
                     .desktopHoverFill(alpha = if (selected) 0.035f else 0.075f)
-                    .clickable(onClick = onClick),
+                    .clickable(onClick = onClick).semantics { this.selected = selected },
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) Box(
@@ -7358,6 +7403,7 @@ private fun DesktopSidebarItem(
             .background(if (selected) DesktopTheme.palette.navSelectedSurface else Color.Transparent)
             .desktopHoverFill(alpha = if (selected) 0.035f else 0.075f)
             .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 9.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -8584,7 +8630,7 @@ private data class DesktopNavEntry(
 ) {
     /** What makes two entries the same place: an album that paged in more tracks has not moved. */
     val key: List<Any?>
-        get() = listOf(destination, artist?.browseId, collection?.browseId, collectionPinScope, browse?.browseId, browse?.params, mood?.browseId, mood?.params, showAll?.title, moodGrid, libraryDrillDown, replay, settings)
+        get() = listOf(destination, artist?.browseId, collection?.browseId, collectionPinScope, sidebarPin?.identity, browse?.browseId, browse?.params, mood?.browseId, mood?.params, showAll?.title, moodGrid, libraryDrillDown, replay, settings)
 }
 
 /** Deep enough for any way back anyone takes; the oldest fall off. */
@@ -10253,13 +10299,6 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.APP_UPDATES -> if (updater != null) item(key = section.name) {
-                                SettingsGroup("App Updates") {
-                                    if (settingsRowVisible("App Updates", "version stable preview automatic check download")) {
-                                        DesktopUpdateSettings(updater)
-                                    }
-                                }
-                            }
                             DesktopSettingsSection.ADVANCED -> item(key = section.name) {
                                 SettingsGroup(DesktopStrings["advanced_options", "Advanced options"]) {
                                     SettingsToggle(
@@ -10270,10 +10309,20 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.ABOUT -> item(key = section.name) {
-                                if (settingsRowVisible(DesktopStrings["about", "About"], "Version GitHub Developer Discord Licenses")) {
-                                    DesktopSettingsFooter(onLicenses = onOpenLicenses)
-                                }
+                        }
+                    }
+                    if (category == null) {
+                        item(key = "updates_and_version") {
+                            if (updater != null && settingsRowVisible(
+                                    "App Updates",
+                                    "Automatically check for updates Check for Updates Open updater logs Official releases",
+                                )
+                            ) {
+                                DesktopUpdateSettings(updater)
+                            }
+                            val version = System.getProperty("bitchord.version") ?: "1.9.1"
+                            if (settingsRowVisible("BitChord $version", "Version GitHub Developer Discord Licenses")) {
+                                DesktopSettingsFooter(onLicenses = onOpenLicenses)
                             }
                         }
                     }
@@ -10310,7 +10359,6 @@ private fun desktopSettingsCategoryIcon(category: DesktopSettingsCategory): Imag
     DesktopSettingsCategory.LYRICS -> BitChordIcons.Lyrics
     DesktopSettingsCategory.LIBRARY -> Icons.Rounded.Folder
     DesktopSettingsCategory.DESKTOP -> Icons.Rounded.Settings
-    DesktopSettingsCategory.ABOUT -> Icons.Rounded.Info
 }
 
 /** The centered About footer, matching the Android-style version wordmark. */

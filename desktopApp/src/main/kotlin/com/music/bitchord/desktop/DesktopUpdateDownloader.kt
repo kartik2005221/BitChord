@@ -11,10 +11,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
+internal data class DesktopVerifiedUpdate(val file: Path, val publishedSha256: String)
+
 internal class DesktopUpdateDownloader(
     private val open: (String) -> InputStream = ::openUpdateStream,
 ) {
-    suspend fun download(release: DesktopUpdateChecker.Release, directory: Path, progress: (Long, Long) -> Unit): Path = withContext(Dispatchers.IO) {
+    suspend fun download(release: DesktopUpdateChecker.Release, directory: Path, progress: (Long, Long) -> Unit): DesktopVerifiedUpdate = withContext(Dispatchers.IO) {
         val asset = requireNotNull(release.asset) { "No compatible package is available." }
         require(DesktopUpdateChecker.assetBelongsToRelease(release.url, asset.url)) { "Package does not belong to this release." }
         require(asset.name !in setOf(".", "..") && Regex("[A-Za-z0-9._-]+").matches(asset.name) && asset.url.endsWith("/" + asset.name)) { "Unsafe package filename." }
@@ -55,7 +57,7 @@ internal class DesktopUpdateDownloader(
             progress(received, asset.size)
             require(digest.digest().joinToString("") { "%02x".format(it) }.equals(hash, true)) { "SHA-256 verification failed. The package was discarded." }
             Files.move(part, ready, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            ready
+            DesktopVerifiedUpdate(ready, hash.lowercase())
         } catch (failure: Throwable) {
             runCatching { Files.deleteIfExists(part); Files.deleteIfExists(ready); Files.deleteIfExists(operation) }
             throw failure
