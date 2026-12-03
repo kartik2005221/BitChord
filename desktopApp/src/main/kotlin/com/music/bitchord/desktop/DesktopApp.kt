@@ -973,7 +973,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                     DesktopDownloadQueue.enqueueLiked(song, owner)
                     DesktopDownloadQueue.active.first { rows ->
                         val item = rows[song.videoId]
-                        item == null || item.state is DesktopDownloadState.Failed
+                        item?.likedOwner != owner || item.state is DesktopDownloadState.Failed
                     }
                     remaining--
                     if (remaining > 0) likedDownloadMessage = "Saving liked songs · $remaining remaining"
