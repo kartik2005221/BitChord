@@ -55,6 +55,15 @@ class DesktopDownloadQueueTest {
     }
 
     @Test
+    fun `workers cannot restore rows from earlier requests after cancel all`() {
+        repeat(24) {
+            listOf("a", "b", "c", "d").forEach { DesktopDownloadQueue.enqueue(song(it)) }
+            DesktopDownloadQueue.cancelAll()
+            assertTrue(DesktopDownloadQueue.active.value.isEmpty())
+        }
+    }
+
+    @Test
     fun `a blank id is not something that can be downloaded`() {
         DesktopDownloadQueue.enqueue(song(""))
         assertFalse("" in DesktopDownloadQueue.active.value)
