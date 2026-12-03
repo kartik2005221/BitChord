@@ -506,6 +506,7 @@ internal fun desktopTypography(mode: DesktopFontMode = DesktopFontSettings.mode)
 private enum class DesktopDestination(val id: String, val label: String) {
     LISTEN_NOW("listen-now", "Home"),
     NEW("new", "New"),
+    RADIO("radio", "Radio"),
     EXPLORE("explore", "Explore"),
     LIBRARY("library", "Library"),
     SPOTIFY("spotify", "Spotify"),
@@ -947,6 +948,35 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     var sourceStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val youtubeSourceEnabled = sourceConfigs.any {
         it.kind == DesktopSourceKind.YOUTUBE && it.enabled
+    }
+    val radioScope = if (youtubeSignedIn && DesktopYouTubeAuth.isSignedIn && youtubeSourceEnabled) {
+        Triple(activeAccountId, activeProfileId, DesktopYouTubeAuth.sessionGeneration)
+    } else null
+    val chosenLanguage by DesktopStrings.language.collectAsState()
+    val radioLanguage = remember(chosenLanguage) { DesktopStrings.resolvedTag() }
+    var radioReloads by remember { mutableStateOf(0) }
+    var radioState by remember(radioScope, sessionRevision, radioLanguage, radioReloads) {
+        mutableStateOf<UiState<List<DesktopRadioSection>>>(UiState.Loading)
+    }
+    val radioListState = remember(radioScope, radioLanguage) { LazyListState() }
+    fun radioAccountIsCurrent(): Boolean =
+        radioScope != null && DesktopYouTubeAuth.isSignedIn && radioScope == Triple(
+            DesktopAccounts.activeAccountId(), DesktopAccounts.activeProfileId(), DesktopYouTubeAuth.sessionGeneration,
+        )
+    LaunchedEffect(destination, radioScope, sessionRevision, radioLanguage, radioReloads) {
+        if (destination != DesktopDestination.RADIO || radioScope == null || radioState !is UiState.Loading) {
+            return@LaunchedEffect
+        }
+        val revision = sessionRevision
+        val reload = radioReloads
+        loadDesktopRadio(
+            language = radioLanguage,
+            isCurrent = {
+                destination == DesktopDestination.RADIO && radioAccountIsCurrent() &&
+                    revision == sessionRevision && reload == radioReloads
+            },
+            request = YtMusicRepository::mixedForYou,
+        )?.let { radioState = it }
     }
     val sleepTimerMinutes by DesktopSleepTimer.minutes.collectAsState()
     val sleepAfterTrack by DesktopSleepTimer.afterTrack.collectAsState()
@@ -4591,6 +4621,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 newState = UiState.Loading
                 newReloads++
             }
+        destination == DesktopDestination.RADIO && radioScope != null ->
+            DesktopPageRefresh(radioState is UiState.Loading) { radioReloads++ }
         (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE) &&
             selectedMoodGenre != null -> if (youtubeSourceEnabled) {
                 DesktopPageRefresh(moodGenreShelves is UiState.Loading) {
@@ -6252,6 +6284,18 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             leadHero = false,
                             onShelfOpen = ::openShelfDestination,
                         )
+                        destination == DesktopDestination.RADIO -> DesktopRadioPage(
+                            youtubeEnabled = youtubeSourceEnabled,
+                            signedIn = radioScope != null,
+                            state = radioState,
+                            listState = radioListState,
+                            onSignIn = { overlays.signIn = true },
+                            onRefresh = { radioReloads++ },
+                            onOpenPlaylist = { item ->
+                                if (radioAccountIsCurrent()) openCollection(item.browseId, item)
+                            },
+                            contentPadding = sharedPagePadding,
+                        )
                         destination == DesktopDestination.NEW -> DesktopNewPage(
                             state = newState,
                             listState = newListState,
@@ -7113,6 +7157,12 @@ private fun DesktopSidebar(
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", !settingsOpen && destination == DesktopDestination.NEW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.NEW)
                         }
+                        DesktopSidebarItem(
+                            DesktopPrimaryNavigationIcons.Radio, DesktopStrings["radio", "Radio"],
+                            !settingsOpen && destination == DesktopDestination.RADIO, collapsed = collapsed,
+                        ) {
+                            onDestinationSelected(DesktopDestination.RADIO)
+                        }
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.Search, "Search",
                             !settingsOpen && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.SEARCH)
@@ -7420,6 +7470,7 @@ private fun DesktopFloatingNavigation(
     val tabs = listOf(
         DesktopDestination.LISTEN_NOW to (DesktopPrimaryNavigationIcons.Home to "Home"),
         DesktopDestination.NEW to (DesktopPrimaryNavigationIcons.New to "New"),
+        DesktopDestination.RADIO to (DesktopPrimaryNavigationIcons.Radio to DesktopStrings["radio", "Radio"]),
         DesktopDestination.SEARCH to (DesktopPrimaryNavigationIcons.Search to "Search"),
         DesktopDestination.LIBRARY to (DesktopPrimaryNavigationIcons.Library to "Library"),
     )
@@ -11197,7 +11248,7 @@ private fun TrackAnalysisState.label(): String = when (this) {
 }
 
 @Composable
-private fun DesktopShelf(
+internal fun DesktopShelf(
     shelf: HomeShelf,
     onItemClick: (ShelfItem, String?) -> Unit,
     gutter: Dp = DesktopPageGutter,
