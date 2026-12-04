@@ -61,6 +61,7 @@ internal object DesktopPlayerHost : PlayerHost {
         set(value) { DesktopMusicVideo.speed = value }
     override val musicVideoSupported = true
     override val musicVideoEnabled = DesktopVideoBeta.enabled
+    override val wrapTrackTitle = true
     override val musicVideoFullscreen = DesktopWindowMode.fullScreen
     override fun setMusicVideoFullscreen(fullscreen: Boolean) {
         if (fullscreen != DesktopWindowMode.fullScreen.value) DesktopWindowMode.toggle()

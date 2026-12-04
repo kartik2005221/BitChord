@@ -3560,6 +3560,7 @@ fun NowPlayingScreen(
                                                 null
                                             },
                                             onOverflowChange = { titleOverflowing = it },
+                                            wrapTitle = PlayerPlatform.host.wrapTrackTitle,
                                             // Only the tracks YouTube hands us a browse id for
                                             // lead anywhere; the rest stay plain text.
                                             modifier = Modifier.opensPage(song.albumId, onOpenAlbum),

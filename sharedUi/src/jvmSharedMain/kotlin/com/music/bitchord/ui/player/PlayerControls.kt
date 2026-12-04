@@ -1392,7 +1392,26 @@ internal fun MarqueeText(
     startDelayMillis: Long = 0L,
     trailing: (@Composable () -> Unit)? = null,
     onOverflowChange: (Boolean) -> Unit = {},
+    wrapTitle: Boolean = false,
 ) {
+    if (wrapTitle) {
+        LaunchedEffect(Unit) { onOverflowChange(false) }
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = text,
+                style = style,
+                color = color,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (trailing != null) {
+                Spacer(Modifier.width(6.dp))
+                trailing()
+            }
+        }
+        return
+    }
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
