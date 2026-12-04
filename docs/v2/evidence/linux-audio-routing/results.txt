@@ -1,0 +1,1 @@
+System default sink 0, Headphones sink 1, Speakers sink 0, System default sink 0. Hotplug and unplug of a separate sink kept playing stream index 10 with no additional audio output opens.
