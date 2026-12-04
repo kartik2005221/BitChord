@@ -210,6 +210,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -694,6 +696,15 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     var localScanJob by remember { mutableStateOf<Job?>(null) }
     val downloadQueue by DesktopDownloadQueue.active.collectAsState()
     val downloadInProgress = downloadQueue.keys
+    val likedDownloadSettings = remember { DesktopDownloadsSettings(persistence.preferences) }
+    var likedDownloadOwner by remember { mutableStateOf(likedDownloadSettings.likedDownloadOwner()) }
+    var likedDownloadCap by remember { mutableLongStateOf(likedDownloadSettings.likedDownloadCap()) }
+    var likedDownloadRefresh by remember { mutableIntStateOf(0) }
+    var likedDownloadDebounce by remember { mutableStateOf<Job?>(null) }
+    var likedDownloadMessage by remember { mutableStateOf<String?>(null) }
+    var likedDownloadPreview by remember { mutableStateOf<DesktopLikedDownloadEstimate?>(null) }
+    var likedDownloadPreviewBudget by remember { mutableStateOf<DesktopLikedDownloadBudget?>(null) }
+    var likedDownloadPreviewJob by remember { mutableStateOf<Job?>(null) }
     var playlists by remember { mutableStateOf(persistence.playlists()) }
     var statsRevision by remember { mutableStateOf(0L) }
     var replayPeriod by remember { mutableStateOf(DesktopReplayPeriod.ALL_TIME) }
@@ -864,6 +875,124 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     val playlistPins = remember { DesktopPlaylistPins(persistence) }
     val allPlaylistPins by playlistPins.pins.collectAsState()
     val playlistPinScope = DesktopPlaylistPinScope(activeAccountId, activeProfileId)
+    val likedAccount = playlistPinScope.downloadOwner.takeIf { youtubeSignedIn && activeAccountId != null }
+    val likedDownloadsEnabled = likedAccount != null && likedDownloadOwner == likedAccount
+    // A successful unlike can precede the refreshed server listing. Ignore the stale row until it disappears.
+    val removedLikedDownloads = remember(likedAccount, sessionRevision) { mutableSetOf<String>() }
+
+    fun setLikedDownloadsEnabled(enabled: Boolean) {
+        likedDownloadPreviewJob?.cancel()
+        if (!enabled) {
+            val owner = likedDownloadOwner
+            likedDownloadSettings.setLikedDownloadOwner(null)
+            likedDownloadOwner = null
+            likedDownloadMessage = null
+            owner?.let(DesktopDownloadQueue::cancelLiked)
+            return
+        }
+        if (likedAccount == null || activeLikedDownloadOwner() != likedAccount) {
+            DesktopPlayerHost.showMessage("Sign in to YouTube Music to keep liked songs downloaded")
+            return
+        }
+        val generation = DesktopYouTubeAuth.sessionGeneration
+        val known = downloads
+        likedDownloadPreviewJob = scope.launch {
+            val preview = withContext(Dispatchers.IO) {
+                loadDesktopLikedMusic().mapCatching { playlist ->
+                    val existing = DesktopDownloadManager.verified(known).mapTo(HashSet(), Song::videoId)
+                    val quality = persistence.string("download_quality", "LOSSLESS")
+                    estimateLikedDownloadFill(playlist.songs, existing, quality) to
+                        DesktopDownloadManager.likedBudget(likedDownloadCap)
+                }
+            }
+            if (generation != DesktopYouTubeAuth.sessionGeneration || activeLikedDownloadOwner() != likedAccount) return@launch
+            preview.fold(
+                onSuccess = { (estimate, budget) ->
+                    likedDownloadPreviewBudget = budget
+                    likedDownloadPreview = estimate
+                },
+                onFailure = { DesktopPlayerHost.showMessage("Could not read Liked Music. Try again when online.") },
+            )
+        }
+    }
+
+    LaunchedEffect(likedAccount, likedDownloadOwner, sessionRevision) {
+        likedDownloadDebounce?.cancel()
+        likedDownloadPreviewJob?.cancel()
+        likedDownloadPreview = null
+        val owner = likedDownloadOwner ?: return@LaunchedEffect
+        if (likedAccount != owner) DesktopDownloadQueue.cancelLiked(owner)
+    }
+
+    LaunchedEffect(likedAccount, likedDownloadOwner, sessionRevision, likedDownloadRefresh) {
+        val owner = likedAccount?.takeIf { it == likedDownloadOwner } ?: return@LaunchedEffect
+        val generation = DesktopYouTubeAuth.sessionGeneration
+        while (currentCoroutineContext().isActive) {
+            if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+            likedDownloadMessage = "Checking Liked Music…"
+            val listing = withContext(Dispatchers.IO) { loadDesktopLikedMusic() }.getOrNull()
+            if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+            if (listing == null) {
+                likedDownloadMessage = "Could not load Liked Music. Try again when online."
+            } else {
+                val listedIds = listing.songs.mapTo(HashSet(), Song::videoId)
+                removedLikedDownloads.retainAll(listedIds)
+                DesktopDownloadQueue.reconcileLiked(owner, listedIds - removedLikedDownloads)
+                val known = withContext(Dispatchers.IO) {
+                    DesktopDownloadManager.verified(downloads).mapTo(HashSet(), Song::videoId)
+                }
+                val missing = listing.songs.distinctBy(Song::videoId).filter {
+                    it.videoId.isNotBlank() && it.videoId !in known && it.videoId !in removedLikedDownloads &&
+                        it.localPath == null
+                }
+                likedDownloadMessage = if (missing.isEmpty()) "Liked Music is available offline"
+                    else "Saving liked songs · ${missing.size} missing"
+                var remaining = missing.size
+                for (song in missing) {
+                    if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+                    if (song.videoId in removedLikedDownloads) {
+                        remaining--
+                        continue
+                    }
+                    val active = DesktopDownloadQueue.active.value
+                    if (song.videoId in active) {
+                        remaining--
+                        continue
+                    }
+                    val budget = withContext(Dispatchers.IO) {
+                        runCatching { DesktopDownloadManager.likedBudget(likedDownloadCap) }.getOrNull()
+                    }
+                    if (budget == null || budget.remaining() == 0L) {
+                        likedDownloadMessage = "Liked Music paused · storage cap or free-space reserve reached"
+                        break
+                    }
+                    DesktopDownloadQueue.active.first { rows ->
+                        rows.values.none { it.likedOwner != null && it.state !is DesktopDownloadState.Failed }
+                    }
+                    if (activeLikedDownloadOwner() != owner || generation != DesktopYouTubeAuth.sessionGeneration) break
+                    if (song.videoId in removedLikedDownloads) {
+                        remaining--
+                        continue
+                    }
+                    DesktopDownloadQueue.enqueueLiked(song, owner)
+                    DesktopDownloadQueue.active.first { rows ->
+                        val item = rows[song.videoId]
+                        item?.likedOwner != owner || item.state is DesktopDownloadState.Failed
+                    }
+                    remaining--
+                    if (remaining > 0) likedDownloadMessage = "Saving liked songs · $remaining remaining"
+                }
+                if (DesktopDownloadQueue.active.value.values.any { it.likedOwner == owner && it.state is DesktopDownloadState.Failed } &&
+                    likedDownloadMessage?.startsWith("Liked Music paused") != true
+                ) {
+                    likedDownloadMessage = "Some liked songs could not be saved · retry in the Downloads queue"
+                } else if (likedDownloadMessage?.startsWith("Liked Music paused") != true) {
+                    likedDownloadMessage = "Liked Music checked"
+                }
+            }
+            delay(12 * 60 * 60 * 1_000L)
+        }
+    }
     val spotifyPinIdentity = remember { DesktopSpotifyPinIdentity(persistence) }
     var spotifyPinScope by remember(spotifySession) {
         mutableStateOf(spotifyPinIdentity.connectionScope(spotifySession.cookie))
@@ -1276,8 +1405,28 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
         persistence.saveLikedIds(likedIds)
         persistence.saveDislikedIds(dislikedIds)
+        val ratingAccount = likedAccount
+        val ratingGeneration = DesktopYouTubeAuth.sessionGeneration
         scope.launch {
             DesktopSearchClient.rate(song.videoId, status)
+                .onSuccess {
+                    if (ratingAccount != null && ratingAccount == likedDownloadOwner &&
+                        ratingAccount == activeLikedDownloadOwner() && ratingGeneration == DesktopYouTubeAuth.sessionGeneration &&
+                        (song.videoId in likedIds) == (status == LikeStatus.LIKE)
+                    ) {
+                        if (status == LikeStatus.LIKE) {
+                            removedLikedDownloads.remove(song.videoId)
+                        } else {
+                            removedLikedDownloads.add(song.videoId)
+                            DesktopDownloadQueue.cancelLiked(ratingAccount, song.videoId)
+                        }
+                        likedDownloadDebounce?.cancel()
+                        likedDownloadDebounce = scope.launch {
+                            delay(20_000L)
+                            if (activeLikedDownloadOwner() == likedAccount) likedDownloadRefresh++
+                        }
+                    }
+                }
                 .onFailure { DesktopTrackLog.log("youtube: rating ${song.videoId} failed: ${it.message}") }
         }
     }
@@ -5203,6 +5352,22 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 PlaylistEditAction.REORDER -> Unit
             }
         }
+        val likedPreview = likedDownloadPreview
+        val likedBudget = likedDownloadPreviewBudget
+        if (likedPreview != null && likedBudget != null && likedAccount != null) {
+            DesktopLikedDownloadConfirm(
+                estimate = likedPreview,
+                budget = likedBudget,
+                onDismiss = { likedDownloadPreview = null },
+                onConfirm = {
+                    likedDownloadPreview = null
+                    if (activeLikedDownloadOwner() == likedAccount) {
+                        likedDownloadSettings.setLikedDownloadOwner(likedAccount)
+                        likedDownloadOwner = likedAccount
+                    }
+                },
+            )
+        }
         if (overlays.downloadManager) {
             DesktopDownloadManagerDialog(onDismiss = { overlays.downloadManager = false })
         }
@@ -6011,6 +6176,35 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                         trayIconEnabled = it
                                         persistence.saveBoolean("tray_icon", it)
                                     },
+                                    likedDownloadSettingsContent = {
+                                        SettingsToggle(
+                                            "Keep liked songs downloaded",
+                                            "Save the current YouTube Music profile's Liked Music. Completed files stay if you switch this off.",
+                                            likedDownloadsEnabled,
+                                            ::setLikedDownloadsEnabled,
+                                        )
+                                        var capMenuOpen by remember { mutableStateOf(false) }
+                                        Box {
+                                            SettingsRow(Icons.Rounded.Folder, "Liked songs storage cap", likedStorageLabel(likedDownloadCap)) {
+                                                capMenuOpen = true
+                                            }
+                                            DesktopDropdownMenu(capMenuOpen, onDismissRequest = { capMenuOpen = false }) {
+                                                listOf(1L, 2L, 5L, 10L, 20L).forEach { gibibytes ->
+                                                    val bytes = gibibytes * 1024L * LIKED_DOWNLOAD_MIB
+                                                    DropdownMenuItem(
+                                                        text = { Text(likedStorageLabel(bytes)) },
+                                                        onClick = {
+                                                            capMenuOpen = false
+                                                            likedDownloadOwner?.let(DesktopDownloadQueue::cancelLiked)
+                                                            likedDownloadCap = bytes
+                                                            likedDownloadSettings.setLikedDownloadCap(bytes)
+                                                            likedDownloadRefresh++
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
                                     downloadQuality = downloadQuality,
                                     onDownloadQualityChange = {
                                         downloadQuality = it
@@ -6611,6 +6805,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                 persistence = persistence,
                                 downloads = downloads,
                                 playlistRecords = playlistDownloadRecords,
+                                status = likedDownloadMessage?.takeIf { likedDownloadsEnabled },
+                                onRefreshLiked = { likedDownloadRefresh++ },
                                 downloadedIds = downloads.map(Song::videoId).toSet(),
                                 downloadInProgress = downloadInProgress,
                                 playlistStaleIds = stalePlaylistDownloads,
@@ -8721,6 +8917,8 @@ internal fun DesktopDownloadsPage(
     onUpdatePlaylist: (DesktopPlaylistDownload) -> Unit,
     onRemovePlaylist: (DesktopPlaylistDownload) -> Unit,
     contentPadding: PaddingValues,
+    status: String? = null,
+    onRefreshLiked: () -> Unit = {},
     menu: (@Composable (Song) -> Unit)? = null,
 ) {
     DesktopLocalMusicPage(
@@ -8755,6 +8953,14 @@ internal fun DesktopDownloadsPage(
                 onUpdate = onUpdatePlaylist,
                 onRemove = onRemovePlaylist,
             )
+        },
+        headerExtra = status?.let { message ->
+            {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(message, color = DesktopSecondary, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onRefreshLiked) { Text("Check Liked Music") }
+                }
+            }
         },
         songsEmptyTitle = "No downloaded songs",
         songsEmptyDescription = "Downloaded songs will appear here.",
@@ -9043,6 +9249,7 @@ private fun DesktopLocalMusicPage(
     /** Copy for the songs list's own empty state, for a page that has a playlists tab to show instead. */
     songsEmptyTitle: String = "No matching music",
     songsEmptyDescription: String = "Try a different search.",
+    headerExtra: (@Composable () -> Unit)? = null,
     onPlayLocalAlbum: ((String, List<Song>, Int) -> Unit)? = null,
     onAddLocalAlbum: ((String, List<Song>) -> Unit)? = null,
 ) {
@@ -9109,6 +9316,7 @@ private fun DesktopLocalMusicPage(
                 color = DesktopForeground,
                 modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
             )
+            headerExtra?.invoke()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DesktopSearchField(
                     query = searchQuery,
@@ -9415,6 +9623,7 @@ private fun DesktopSettingsScreen(
     outputPrecision: String,
     onOutputPrecisionChange: (String) -> Unit,
     outputSummary: String,
+    likedDownloadSettingsContent: @Composable () -> Unit,
     downloadQuality: String,
     onDownloadQualityChange: (String) -> Unit,
     audioQuality: DesktopAudioQuality,
@@ -10262,6 +10471,9 @@ private fun DesktopSettingsScreen(
                                         autoUpdate,
                                         { autoUpdate = it; downloadsPreferences.setAutoUpdate(it) },
                                     )
+                                    if (settingsRowVisible("Keep liked songs downloaded", "Liked songs storage cap")) {
+                                        likedDownloadSettingsContent()
+                                    }
                                     var folderError by remember { mutableStateOf<String?>(null) }
                                     SettingsRow(Icons.Rounded.Folder, "Open download folder", folderError ?: "Open the folder containing downloaded audio") {
                                         folderError = DesktopExternalLinks.openFolder(DesktopDownloadManager.directory())

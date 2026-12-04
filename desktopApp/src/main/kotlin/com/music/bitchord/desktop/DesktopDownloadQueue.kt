@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,6 +32,8 @@ data class DesktopDownloadItem(
     val state: DesktopDownloadState,
     /** The order it was asked for in, which is the order the queue reaches it in. */
     val sequence: Long,
+    internal val likedOwner: String? = null,
+    internal val hasManualRequest: Boolean = false,
 )
 
 /**
@@ -56,7 +59,8 @@ object DesktopDownloadQueue {
     private val pending = LinkedHashMap<String, DesktopDownloadItem>()
 
     /** Claimed by a worker; the job is attached once it exists. */
-    private val running = LinkedHashMap<String, Job?>()
+    private data class Transfer(val sequence: Long, val job: Job? = null)
+    private val running = LinkedHashMap<String, Transfer>()
 
     private var workers = 0
 
@@ -76,15 +80,28 @@ object DesktopDownloadQueue {
      * A second tap on a track already queued or running is a no-op rather than a second transfer:
      * the row it would produce is the same row.
      */
-    fun enqueue(song: Song) {
+    fun enqueue(song: Song) = enqueue(song, likedOwner = null)
+
+    internal fun enqueueLiked(song: Song, owner: String) = enqueue(song, likedOwner = owner)
+
+    private fun enqueue(song: Song, likedOwner: String?) {
         val id = song.videoId
         if (id.isBlank()) return
-        val item = synchronized(lock) {
-            if (id in pending || id in running) return
-            DesktopDownloadItem(song, DesktopDownloadState.Queued, sequence.incrementAndGet())
-                .also { pending[id] = it }
+        synchronized(lock) {
+            if (id in pending || id in running) {
+                val current = _active.value[id]
+                if (likedOwner == null && current?.likedOwner != null) {
+                    _active.update { it + (id to current.copy(hasManualRequest = true)) }
+                }
+                return
+            }
+            if (likedOwner != null && _active.value.values.any {
+                it.likedOwner != null && it.state !is DesktopDownloadState.Failed
+            }) return
+            val item = DesktopDownloadItem(song, DesktopDownloadState.Queued, sequence.incrementAndGet(), likedOwner)
+            pending[id] = item
+            _active.update { it + (id to item) }
         }
-        _active.update { it + (id to item) }
         ensureWorkers()
     }
 
@@ -98,32 +115,54 @@ object DesktopDownloadQueue {
      * then finds the id it was told to run is no longer wanted and stops it on arrival.
      */
     fun cancel(videoId: String) {
-        val job = synchronized(lock) {
+        synchronized(lock) {
             pending.remove(videoId)
-            if (videoId !in running) return@synchronized null
-            running.remove(videoId)
+            val transfer = running.remove(videoId)
+            _active.update { it - videoId }
+            transfer?.job?.cancel()
+            DesktopDownloadManager.cancel(videoId)
         }
-        job?.cancel()
-        DesktopDownloadManager.cancel(videoId)
-        // A download called off is not something anyone needs reminding to check on, so it leaves
-        // the manager rather than sitting in it as a permanent "cancelled" row.
-        _active.update { it - videoId }
     }
 
-    fun cancelAll() = _active.value.keys.toList().forEach(::cancel)
+    internal fun cancelLiked(owner: String) = cancelLikedWhere(owner) { true }
+
+    internal fun cancelLiked(owner: String, videoId: String) = cancelLikedWhere(owner) { it == videoId }
+
+    internal fun reconcileLiked(owner: String, currentVideoIds: Set<String>) =
+        cancelLikedWhere(owner) { it !in currentVideoIds }
+
+    private fun cancelLikedWhere(owner: String, remove: (String) -> Boolean) {
+        synchronized(lock) {
+            val removed = _active.value.values.filter { it.likedOwner == owner && remove(it.song.videoId) }
+            removed.forEach {
+                cancel(it.song.videoId)
+                if (it.hasManualRequest) enqueue(it.song)
+            }
+        }
+    }
+
+    fun cancelAll() {
+        synchronized(lock) {
+            _active.value.keys.toList().forEach(::cancel)
+        }
+    }
 
     /** Drops the finished and failed rows, leaving whatever is still going. */
     fun clearFinished() {
-        _active.update { current ->
-            current.filterValues { it.state !is DesktopDownloadState.Failed }
+        synchronized(lock) {
+            _active.update { current ->
+                current.filterValues { it.state !is DesktopDownloadState.Failed }
+            }
         }
     }
 
     /** Puts a failed track back at the end of the queue. */
     fun retry(videoId: String) {
-        val song = _active.value[videoId]?.song ?: return
-        _active.update { it - videoId }
-        enqueue(song)
+        synchronized(lock) {
+            val item = _active.value[videoId] ?: return
+            if (videoId in pending || videoId in running) return
+            enqueue(item.song, item.likedOwner.takeUnless { item.hasManualRequest })
+        }
     }
 
     private fun ensureWorkers() {
@@ -138,53 +177,62 @@ object DesktopDownloadQueue {
 
     private suspend fun work() {
         try {
-            while (true) {
+            while (kotlin.coroutines.coroutineContext.isActive) {
                 val item = takeNext() ?: return
-                val id = item.song.videoId
-                onRunning(id, currentJob())
-                _active.update { it + (id to item.copy(state = DesktopDownloadState.Running(0f))) }
+                if (!onRunning(item, currentJob())) continue
                 val result = runCatching {
-                    DesktopDownloadManager.download(item.song) { downloaded, total ->
+                    val reportProgress: (Long, Long?) -> Unit = { downloaded, total ->
                         val fraction = if (total != null && total > 0L) {
                             (downloaded.toDouble() / total).toFloat().coerceIn(0f, 1f)
                         } else {
                             0f
                         }
-                        _active.update { current ->
-                            // Only while it is still the running row: a cancel removes it, and
-                            // putting it back here would resurrect a row nobody asked for.
-                            if (id !in current) current
-                            else current + (id to item.copy(state = DesktopDownloadState.Running(fraction)))
-                        }
+                        updateRow(item, DesktopDownloadState.Running(fraction))
+                    }
+                    val owner = item.likedOwner
+                    if (owner != null) {
+                        DesktopDownloadManager.downloadLiked(item.song, owner, reportProgress)
+                    } else {
+                        DesktopDownloadManager.download(item.song, onProgress = reportProgress)
                     }
                 }
-                onIdle(id)
+                onIdle(item)
                 result.fold(
                     onSuccess = { outcome ->
                         outcome.fold(
                             onSuccess = { saved ->
-                                _active.update { it - id }
+                                updateRow(item, null)
                                 _finished.tryEmit(saved)
                             },
-                            onFailure = { failed(id, item, it) },
+                            onFailure = { failed(item, it) },
                         )
                     },
-                    onFailure = { failed(id, item, it) },
+                    onFailure = { failed(item, it) },
                 )
             }
         } finally {
             synchronized(lock) { workers-- }
+            ensureWorkers()
         }
     }
 
-    private fun failed(id: String, item: DesktopDownloadItem, cause: Throwable) {
-        // A cancelled transfer already left the manager; it is not a failure to report.
+    private fun failed(item: DesktopDownloadItem, cause: Throwable) {
         if (cause is kotlinx.coroutines.CancellationException) return
-        if (id !in _active.value) return
         val reason = cause.message?.takeIf(String::isNotBlank) ?: "The download did not finish"
-        _active.update { it + (id to item.copy(state = DesktopDownloadState.Failed(reason))) }
-        DesktopTrackLog.log("download failed for '${item.song.title}' — $reason")
+        if (updateRow(item, DesktopDownloadState.Failed(reason))) {
+            DesktopTrackLog.log("download failed for '${item.song.title}' — $reason")
+        }
     }
+
+    /** A stale callback must never change a cancelled row or a newer request for its song. */
+    private fun updateRow(item: DesktopDownloadItem, state: DesktopDownloadState?): Boolean =
+        synchronized(lock) {
+            val id = item.song.videoId
+            val current = _active.value
+            val row = current[id]?.takeIf { it.sequence == item.sequence } ?: return@synchronized false
+            _active.value = if (state == null) current - id else current + (id to row.copy(state = state))
+            true
+        }
 
     /**
      * The next track to fetch, or null when the queue is empty.
@@ -196,22 +244,22 @@ object DesktopDownloadQueue {
     private fun takeNext(): DesktopDownloadItem? = synchronized(lock) {
         val entry = pending.entries.firstOrNull() ?: return null
         pending.remove(entry.key)
-        running[entry.key] = null
+        running[entry.key] = Transfer(entry.value.sequence)
         entry.value
     }
 
-    /** Attaches the job fetching [videoId], unless it has been cancelled meanwhile. */
-    private fun onRunning(videoId: String, job: Job?) {
-        val cancelled = synchronized(lock) {
-            if (videoId !in running) return@synchronized true
-            running[videoId] = job
-            false
-        }
-        if (cancelled) job?.cancel()
+    private fun onRunning(item: DesktopDownloadItem, job: Job?): Boolean = synchronized(lock) {
+        val id = item.song.videoId
+        val transfer = running[id]?.takeIf { it.sequence == item.sequence } ?: return@synchronized false
+        running[id] = transfer.copy(job = job)
+        updateRow(item, DesktopDownloadState.Running(0f))
     }
 
-    private fun onIdle(videoId: String) {
-        synchronized(lock) { running.remove(videoId) }
+    private fun onIdle(item: DesktopDownloadItem) {
+        synchronized(lock) {
+            val id = item.song.videoId
+            if (running[id]?.sequence == item.sequence) running.remove(id)
+        }
     }
 
     private suspend fun currentJob(): Job? = kotlin.coroutines.coroutineContext[Job]
