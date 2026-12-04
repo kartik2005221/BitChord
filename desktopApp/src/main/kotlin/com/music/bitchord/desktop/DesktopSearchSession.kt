@@ -14,8 +14,19 @@ internal class DesktopSearchSession<T> {
     val loading = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
     val generation = mutableStateOf(0L)
+    private var accountGeneration: Long? = null
 
     data class Request(val generation: Long, val query: String, val filter: SearchFilter)
+
+    /** A new account must never inherit rows or outstanding requests from the one that left. */
+    fun bindAccount(account: Long): Boolean {
+        val previous = accountGeneration
+        if (previous == account) return false
+        accountGeneration = account
+        if (previous == null) return false
+        edit(query.value)
+        return true
+    }
 
     fun edit(text: String) {
         generation.value++

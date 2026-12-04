@@ -76,6 +76,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
@@ -192,6 +198,7 @@ fun SearchScreen(
     landingSuggestionsEnabled: Boolean = true,
     /** Observes presses on the browse landing without consuming category clicks or scrolling. */
     onLandingOutsidePress: (() -> Unit)? = null,
+    availableFilters: List<SearchFilter> = SearchFilter.entries.filterNot(SearchFilter::requiresAuth),
 ) {
     val currentOnLandingOutsidePress by rememberUpdatedState(onLandingOutsidePress)
     // Observe touches, but do not consume them: the same press can click a mood
@@ -225,7 +232,7 @@ fun SearchScreen(
     // MainViewModel.suggestions. Nothing below it is worth showing while it is
     // up: the results are for whatever was searched before this edit began,
     // and so are the filter tabs above them.
-    val suggesting = suggestions.isNotEmpty() && !searchingLibrary &&
+    val suggesting = suggestions.isNotEmpty() && !searchingLibrary && !filter.requiresAuth &&
         (!showLanding || landingSuggestionsEnabled)
     // Live media results arrive from the parallel typeahead pipeline; show
     // them only while the user is still typing (suggestions visible), so they
@@ -287,8 +294,8 @@ fun SearchScreen(
             // they stay up for an empty or failed search too, or picking a filter
             // that finds nothing would take away the control needed to leave it.
             // They are YouTube's categories, so the Library source has none.
-            if (results != null && !suggesting && !searchingLibrary) {
-                SearchFilterTabs(filter = filter, onFilterChange = onFilterChange)
+            if ((results != null || filter.requiresAuth && query.isNotBlank()) && !suggesting && !searchingLibrary) {
+                SearchFilterTabs(filter = filter, availableFilters = availableFilters, onFilterChange = onFilterChange)
             }
         }
 
@@ -843,6 +850,14 @@ private fun TypeaheadSongRow(
         modifier = Modifier
             .fillMaxWidth()
             .hoverable(rowHoverInteraction)
+            .onPreviewKeyEvent { event ->
+                if (onLongPress == null || event.key != Key.F10 || !event.isShiftPressed) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyUp) onLongPress()
+                    true
+                }
+            }
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
             .contextClick(onLongPress)
             .padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
@@ -1066,7 +1081,11 @@ private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, onLongPress: (() ->
  * text, and the gutter padding sits inside the scroll so it scrolls with them.
  */
 @Composable
-private fun SearchFilterTabs(filter: SearchFilter, onFilterChange: (SearchFilter) -> Unit) {
+private fun SearchFilterTabs(
+    filter: SearchFilter,
+    availableFilters: List<SearchFilter>,
+    onFilterChange: (SearchFilter) -> Unit,
+) {
     val haptics = rememberHaptics()
     Row(
         modifier = Modifier
@@ -1076,7 +1095,7 @@ private fun SearchFilterTabs(filter: SearchFilter, onFilterChange: (SearchFilter
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SearchFilter.entries.forEach { entry ->
+        availableFilters.forEach { entry ->
             val selected = entry == filter
             Box(
                 modifier = Modifier

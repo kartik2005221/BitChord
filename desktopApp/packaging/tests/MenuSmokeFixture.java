@@ -43,6 +43,16 @@ class MenuSmokeFixture {
             Long.toString(attributes.creationTime().toMillis()), Long.toString(attributes.lastModifiedTime().toMillis()));
         var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8)));
         preferences.putBoolean("first_run_install_v2_" + hash.substring(0, 40), true);
+        if (args.length == 3) {
+            var audio = Path.of(args[2]).toAbsolutePath();
+            var id = "local:launch-smoke";
+            preferences.put("queue.0", joinFields("|", id, "Synthetic playback fixture",
+                "Fixture Artist", "", "1:30", "", "", "", audio.toUri().toString(), audio.toString()));
+            preferences.put("queue_index.0", "0");
+            preferences.put("resume_song_id.0", id);
+            preferences.putBoolean("autoplay", false);
+            preferences.put("audio_output_device", "BitChord Test Sink");
+        }
         preferences.putBoolean("animated_canvas", false);
         preferences.putBoolean("tray_icon", false);
         preferences.flush();
