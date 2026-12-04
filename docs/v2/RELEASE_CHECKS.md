@@ -26,3 +26,14 @@ The Release workflow passed for `v1.13.0-beta.1` at master commit `6193f2ce`. It
 - (d) PASS — The published AppImage ran under Xvfb, About displayed `1.13.0-beta.1`, and no update prompt appeared. A separate default-profile run lasted over five minutes. Its socket trace detected YouTube DNS requests and none for `api.github.com` or `api.bitchord.kushagrasingh.in`. The app log showed no presence, Listen Together health or update check.
 
 With automatic updates enabled explicitly, no prompt appeared after 35 seconds. The updater reported a DNS failure, which prevented verifying a successful live in-app GitHub response. YouTube DNS also failed.
+
+## Published beta 2
+
+The Release workflow published `v1.13.0-beta.2` from master commit `a411421d`. This is the Settings consolidation and gap audit. The later Part A ports are outside that tag. [Release run](https://github.com/kartik2005221/BitChord/actions/runs/47108135557) · [Published release](https://github.com/kartik2005221/BitChord/releases/tag/v1.13.0-beta.2)
+
+- (a) PASS. The Linux AppImage, DEB and RPM, Windows setup, MSI and portable ZIP, and SHA256SUMS are present. GitHub also provides both source archives.
+- (b) PASS. All six downloaded packages match SHA256SUMS and GitHub's asset digests. SHA256SUMS itself matches its GitHub digest.
+- (c) PASS. GitHub marks beta.2 as a published prerelease. The Latest URL still resolves to v1.12.1.
+- (d) PASS. The published AppImage opened under Xvfb, displayed `1.13.0-beta.2` in Settings and offered no update prompt. A default-profile socket trace over five minutes saw YouTube DNS queries and no updater or BitChord service DNS requests.
+
+With updates off, the real Settings index showed the version and the automatic-update switch. Settings search found Open updater logs, the Developer link and Automatically check for updates. The index had no About row. [Settings index](evidence/beta2-settings-index.png) · [Developer search](evidence/beta2-settings-developer-search.png)
