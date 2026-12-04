@@ -453,6 +453,7 @@ internal fun LandscapeCredits(
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     onOverflowChange = { titleOverflowing = it },
+                    wrapTitle = PlayerPlatform.host.wrapTrackTitle,
                     // After the title, in the artist line's colour.
                     trailing = if (song.isExplicit == true) {
                         { ExplicitBadge(artistColor) }

@@ -39,6 +39,8 @@ interface PlayerHost {
 
     val settings: PlayerSettingsSource
 
+    val wrapTrackTitle: Boolean get() = false
+
     /** A Canvas already settled for [song], without a lookup. */
     fun cachedCanvas(song: Song): CanvasArtwork?
 
