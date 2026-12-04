@@ -63,7 +63,7 @@ Pull forward the reusable, read-only track-list preview for Radio because Part A
 - **Source**. The fork's provider integration and license, the provider's own published terms and upstream service terms for access and redistribution.
 - **Method**. Read the actual code and terms. Record the relevant permissions and gaps with short quotations, avoiding implementation work.
 - **Success**. One page covering the provider, upstream access, copyright and redistribution, with a dated primary link for each available policy and an explicit record of any missing policy.
-- **Evidence**. [Initial risk review](DECEMBER_PORT_REFERENCES.md). Written permission and terms matter independently of the fork's code license.
+- **Evidence**. [Risk memo](MONOCHROME_MEMO.md). Written permission and terms matter independently of the fork's code license.
 - **Drop if**. Keep on hold while upstream access or distribution permission is missing.
 
 ## I. Packaging measurements
