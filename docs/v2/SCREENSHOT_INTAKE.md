@@ -24,3 +24,15 @@ The archive contains 16 JPEGs at 1600 × 841 pixels, with 14 distinct images by 
 The expanded player has separate cover and text columns in both images. They establish a clipped still and a partially visible title frame. They cannot show whether the title actually crosses the artwork boundary over time. The landscape renderer uses a square sleeve with `ContentScale.Crop`, which can remove both sides of a wide still. The live-video layer has a separate fit policy. For item 8, compare a known wide source still and a square album cover through the same route. Record the first frame, the settled frame and a short marquee cycle to distinguish thumbnail cropping from title animation.
 
 Several frames show the page-level Back to Settings control or older Library icon treatment. Use the Git revision of PR #13 as the implementation baseline. An undated binary cannot establish a regression in it. These stills contain no performance trace, focus sequence, display-scale metadata, remote-speaker session or offline transition. New real-app captures and responsive measurements belong to the later, separately approved overhaul.
+
+## December 4 Fedora captures
+
+The five follow-up screenshots supplement the original 16. They show one window size and one track. Keep the screenshots available as a reference for the later route audit.
+
+| View | What the screenshot shows |
+| --- | --- |
+| Now Playing | The square cover shows the complete artwork. The long track title is mid-scroll, with the end and the repeated beginning visible together. The output label sits far below the transport controls. |
+| Now Playing with lyrics | The lyrics column replaces the transport column. Active and other lines use different brightness and blur, and duet lines alternate alignment. Source and translation controls sit at the foot of the column. |
+| Now Playing with queue | The queue takes the same column. AutoPlay suggestions show reorder and remove affordances. The first visible row is partially faded beneath the header. The screenshot alone does not establish the initial scroll position. |
+| Audio output | The picker shows System default, a named analog output and low-level ALSA entries together. The default has a visible check. The final visible row is clipped by the scroll area. |
+| Listen Together | Start and join forms share a dialog over History. The server is shown offline. Test and Save remain in view alongside the endpoint field. This records the rendered offline state without establishing why the request failed. |

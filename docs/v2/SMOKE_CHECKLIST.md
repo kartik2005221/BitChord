@@ -61,7 +61,7 @@ bash desktopApp/packaging/tests/linux-automix-check.sh
 
 Gate A1 requires successful Linux and Windows desktop checks, including `:shared:jvmTest` and `:sharedUi:jvmTest` in both jobs. Android, TV, Wear and web CI are outside the A1 merge criteria. Record the exact command, exit code, test report and any platform gaps. [CI definition](../../.github/workflows/check.yml)
 
-For the final Part A item, after Gate A1, compare paired before/after AutoMix installers on Windows and Linux. Match format, toolchain, packaging and signing conditions. Record revisions, each installer and extracted size, and absolute and percentage deltas. Verify first-enable download, installed inference, restart and offline fallback. Use test builds for the comparison. Publication waits for separate approval.
+The final Part A comparison kept both AutoMix weights bundled. Keep the native inference smoke above for Linux and the corresponding Windows check. The measured package sizes and format limits are in the [AutoMix decision](UPSTREAM_PORT.md#automix-footprint-and-distribution).
 
 | Record per baseline or rerun | Details |
 | --- | --- |
