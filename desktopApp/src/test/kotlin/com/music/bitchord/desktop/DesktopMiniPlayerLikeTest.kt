@@ -59,6 +59,7 @@ class DesktopMiniPlayerLikeTest {
         var expanded = 0
         var menuOpen by mutableStateOf(false)
         var thumbsDown by mutableStateOf(false)
+        var sleepTimerFadeOut by mutableStateOf(true)
         val portal = DesktopMenuPortalState()
         val actions = DesktopSongActions(
             signedIn = true, disliked = false, downloaded = false, downloadInProgress = false,
@@ -66,6 +67,7 @@ class DesktopMiniPlayerLikeTest {
             onAddToPlaylist = {}, onDownload = {}, onRemoveDownload = {}, onStartRadio = {},
             onPlayNext = {}, onAddToQueue = { queued = it }, onOpenAlbum = {}, onOpenArtist = {},
             onSleepTimer = {}, onSleepAfterTrack = {}, onShare = {},
+            onSleepTimerFadeOut = { sleepTimerFadeOut = it },
         )
         setContent {
             MaterialTheme {
@@ -82,7 +84,11 @@ class DesktopMiniPlayerLikeTest {
                                 Box {
                                     DesktopMoreButton(onClick = { menuOpen = true })
                                     if (menuOpen) {
-                                        DesktopSongMenuFor(song, false, actions.copy(disliked = thumbsDown), {}, null, null, onDismiss = { menuOpen = false })
+                                        DesktopSongMenuFor(
+                                            song, false,
+                                            actions.copy(disliked = thumbsDown, sleepTimerFadeOut = sleepTimerFadeOut),
+                                            {}, null, null, onDismiss = { menuOpen = false },
+                                        )
                                     }
                                 }
                             },
@@ -95,6 +101,13 @@ class DesktopMiniPlayerLikeTest {
         val more = onNodeWithContentDescription("More options")
         val buttonTop = more.fetchSemanticsNode().boundsInRoot.top
         more.performMouseInput { click() }
+        onNodeWithText("Sleep timer").performClick()
+        val fade = onNodeWithText("Fade out before pausing")
+        fade.performClick()
+        runOnIdle { assertEquals(false, sleepTimerFadeOut) }
+        fade.performClick()
+        runOnIdle { assertEquals(true, sleepTimerFadeOut) }
+        onNodeWithContentDescription("Back").performClick()
         onNodeWithText("Thumbs down").assertIsDisplayed().performClick()
         onNodeWithText("Undo thumbs down").assertIsDisplayed().performClick()
         onNodeWithText("Thumbs down").assertIsDisplayed()

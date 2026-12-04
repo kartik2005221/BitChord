@@ -38,6 +38,32 @@ class DesktopInstantPlaybackEngineTest {
         assertTrue(engine.state.value.isPlaying)
     }
 
+    @Test fun `sleep fade scales live PCM independently of volume across output changes and resume`() {
+        val stream = tone()
+        val output = Output()
+        val engine = engine(output) { stream }
+        engine.setVolume(.8f)
+        engine.load(song("sleep-fade"))
+        waitFor("configured gain") { output.lastWriteGain == .8f }
+
+        engine.setSleepTimerGain(.5f)
+        waitFor("sleep attenuation") { output.lastWriteGain == .4f }
+        assertEquals(.8f, engine.state.value.volume)
+        engine.setVolume(.5f)
+        waitFor("changed configured volume under fade") { output.lastWriteGain == .25f }
+
+        engine.setOutputPrecision("FLOAT_32")
+        waitFor("attenuated PCM after output reopen") {
+            output.lastWriteWasFloat && output.lastWriteGain == .25f
+        }
+        engine.pause()
+        engine.setSleepTimerGain(1f)
+        assertFalse(engine.state.value.isPlaying)
+        assertEquals(.5f, engine.state.value.volume)
+        engine.play()
+        waitFor("configured volume restored on resume") { output.lastWriteGain == .5f }
+    }
+
     @Test fun `restore rejects obsolete pending selection before it can resolve`() {
         val stream = tone(); val output = Output(); val entered = CountDownLatch(1)
         val engine = engine(output) { entered.countDown(); delay(200); stream }
@@ -249,6 +275,8 @@ class DesktopInstantPlaybackEngineTest {
         override val bufferBytes = 0
         val rates = CopyOnWriteArrayList<Int>()
         @Volatile var writes = 0
+        @Volatile var lastWriteGain = -1f
+        @Volatile var lastWriteWasFloat = false
         private var frames = 0L
         override fun isUsingSelection(id: String) = isOpen
         override fun open(requested: DesktopPcmFormat): Result<DesktopPcmFormat> {
@@ -257,6 +285,8 @@ class DesktopInstantPlaybackEngineTest {
         }
         override fun write(samples: FloatArray, count: Int): Int {
             assertTrue(samples.take(count).all { it.isFinite() })
+            lastWriteGain = gain
+            lastWriteWasFloat = format.isFloat
             Thread.sleep((count.toLong() * 1000 / format.channels / format.sampleRate / acceleration).coerceAtLeast(1))
             frames += count / format.channels; writes++
             return count * format.bytesPerSample
