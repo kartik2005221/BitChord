@@ -77,7 +77,10 @@ object LyricsTranslation {
     private const val MAX_PARALLEL_REQUESTS = 2
     // Input Tools changes ASCII digits to the destination script, so match the
     // private-use wrapper rather than assuming the counter remains ASCII.
-    private val markerRegex = Regex("\\uE000[^\\uE001]*\\uE001")
+    // Chinese translations sometimes repeat the opening marker as the closing one.
+    private val markerRegex = Regex("\\uE000[^\\uE000\\uE001]*[\\uE000\\uE001]")
+
+    internal fun splitMarked(body: String): List<String> = body.split(markerRegex).map(String::trim)
     private val json = Json { ignoreUnknownKeys = true }
     private val diskMutex = Mutex()
     private val memory = object {
@@ -367,7 +370,7 @@ object LyricsTranslation {
                 segment.jsonArray.getOrNull(0)?.jsonPrimitive?.contentOrNull.orEmpty()
             }
             val source = root.getOrNull(2)?.jsonPrimitive?.contentOrNull.orEmpty()
-            val parts = translatedBody.split(markerRegex).map(String::trim)
+            val parts = splitMarked(translatedBody)
             if (parts.size != batch.slots.size || parts.any { it.isBlank() }) return@runCatching null
             BatchAnswer(parts, source, batch.payload.length)
         }.getOrNull()
@@ -400,7 +403,7 @@ object LyricsTranslation {
                 segment.jsonArray.getOrNull(3)?.jsonPrimitive?.contentOrNull.orEmpty()
             }
             val source = root.getOrNull(2)?.jsonPrimitive?.contentOrNull.orEmpty()
-            val parts = romanizedBody.split(markerRegex).map(String::trim)
+            val parts = splitMarked(romanizedBody)
             if (source.isBlank() || parts.size != batch.slots.size || parts.any { it.isBlank() }) {
                 return@runCatching null
             }

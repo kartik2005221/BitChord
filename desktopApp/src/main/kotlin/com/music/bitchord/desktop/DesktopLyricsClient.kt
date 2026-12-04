@@ -1,10 +1,12 @@
 package com.music.bitchord.desktop
 
-import com.music.bitchord.data.lyrics.LrcLib
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsRepository
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.lyrics.withBackgroundVocals
+import com.music.bitchord.data.lyrics.hasTimedLyrics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
 import java.util.concurrent.ConcurrentHashMap
@@ -49,9 +51,19 @@ object DesktopLyricsClient {
     internal fun enabledSources(order: List<String>, enabled: Set<String>): List<String> =
         order.filter { it in enabled }
 
-    private class Cached(val createdAt: Long, val result: Result<DesktopLyrics>)
+    private data class NetworkKey(
+        val videoId: String,
+        val title: String,
+        val artist: String,
+        val album: String?,
+        val durationMs: Long,
+        val sources: List<LyricsSource>,
+        val prioritizeWords: Boolean,
+    )
 
-    private val cache = ConcurrentHashMap<String, Cached>()
+    private class Cached(val createdAt: Long, val lyrics: DesktopLyrics)
+
+    private val cache = ConcurrentHashMap<NetworkKey, Cached>()
 
     /**
      * The track's lyrics from the configured providers — or, with [only], from that one provider,
@@ -61,46 +73,46 @@ object DesktopLyricsClient {
         song: Song,
         durationMs: Long = song.durationMillis(),
         only: String? = null,
+        onEmbedded: (DesktopLyrics) -> Unit = {},
     ): Result<DesktopLyrics> {
         val persistence = DesktopPersistence()
         // Off in Settings means no lookup at all rather than a lookup nobody sees.
         if (!persistence.boolean(KEY_SYNCED_LYRICS, true)) {
             return Result.failure(IllegalStateException("Synced lyrics are switched off"))
         }
-        val configured = enabledSources(persistence.lyricsSourceOrder(), persistence.lyricsEnabledSources())
-            .mapNotNull(::lyricsSourceNamed)
-        val asked = only?.let(::lyricsSourceNamed)?.let(::listOf) ?: configured
-        // Every source unticked is a state the listener can reach, and it means the same thing as
-        // the feature being off.
-        if (asked.isEmpty()) return Result.failure(IllegalStateException("No lyrics sources are enabled"))
-
-        val cacheKey = "${song.videoId}|$durationMs|${only.orEmpty()}"
-        cache[cacheKey]?.takeIf { System.currentTimeMillis() - it.createdAt < CACHE_TTL_MS }?.let { return it.result }
-
-        // A downloaded or local file carries its own words; asking servers for a string already
-        // on disk is a round trip, and it is why a download showed nothing offline.
-        val embedded = if (only == null) embedded(song) else null
-        val result = if (embedded != null) {
-            Result.success(DesktopLyrics("Downloaded", embedded))
+        val asked = if (only == null) {
+            enabledSources(persistence.lyricsSourceOrder(), persistence.lyricsEnabledSources())
+                .mapNotNull(::lyricsSourceNamed)
         } else {
-            val found = LyricsRepository.lyrics(
-                videoId = song.videoId,
-                title = song.title,
-                artist = song.artist,
-                durationMs = durationMs,
-                album = song.albumName,
-                sources = asked.toSet(),
-                order = asked,
-                prioritizeSyllableSync = persistence.boolean(KEY_PRIORITIZE_SYLLABLES, false),
-            )
-            if (found == null) {
-                Result.failure(IllegalStateException("Lyrics unavailable"))
-            } else {
-                Result.success(DesktopLyrics(found.source.label, found.lines))
-            }
+            listOfNotNull(lyricsSourceNamed(only))
         }
-        cache[cacheKey] = Cached(System.currentTimeMillis(), result)
-        return result
+        val local = if (only == null) withContext(Dispatchers.IO) {
+            embedded(song)?.let { DesktopLyrics("Downloaded", it) }
+        } else null
+        if (local != null) onEmbedded(local)
+        if (local != null && local.lines.hasTimedLyrics()) return Result.success(local)
+        if (asked.isEmpty() || durationMs <= 0L) {
+            return local?.let { Result.success(it) }
+                ?: Result.failure(IllegalStateException(if (asked.isEmpty()) "No lyrics sources are enabled" else "Lyrics unavailable"))
+        }
+
+        val prioritizeWords = persistence.boolean(KEY_PRIORITIZE_SYLLABLES, false)
+        val key = NetworkKey(song.videoId, song.title, song.artist, song.albumName, durationMs, asked, prioritizeWords)
+        val cached = cache[key]?.takeIf { System.currentTimeMillis() - it.createdAt < CACHE_TTL_MS }?.lyrics
+        val online = cached ?: LyricsRepository.lyrics(
+            videoId = song.videoId,
+            title = song.title,
+            artist = song.artist,
+            durationMs = durationMs,
+            album = song.albumName,
+            sources = asked.toSet(),
+            order = asked,
+            prioritizeSyllableSync = prioritizeWords,
+        )?.let { found ->
+            DesktopLyrics(found.source.label, found.lines).also { cache[key] = Cached(System.currentTimeMillis(), it) }
+        }
+        return preferredEmbeddedLyrics(local, online)?.let { Result.success(it) }
+            ?: Result.failure(IllegalStateException("Lyrics unavailable"))
     }
 
     /** The words inside the file this track plays from, when it plays from one. */
@@ -110,6 +122,11 @@ object DesktopLyricsClient {
             ?: return null
         val raw = DesktopEmbeddedLyrics.read(path) ?: return null
         // The same last pass the network sources get, as on the phone.
-        return LrcLib.parseLrc(raw).takeIf { lines -> lines.any { it.text.isNotBlank() } }?.withBackgroundVocals()
+        return DesktopEmbeddedLyrics.linesOf(raw)?.withBackgroundVocals()
     }
+}
+
+internal fun preferredEmbeddedLyrics(local: DesktopLyrics?, online: DesktopLyrics?): DesktopLyrics? = when {
+    local == null || online?.lines?.hasTimedLyrics() == true && !local.lines.hasTimedLyrics() -> online
+    else -> local
 }

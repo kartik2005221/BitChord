@@ -79,6 +79,58 @@ class DesktopEmbeddedLyricsTest {
         assertNull(DesktopEmbeddedLyrics.fromBytes(flac("LYRICS" to "")))
     }
 
+    @Test
+    fun id3v22Latin1LyricsAreAvailableFromADiskFile() {
+        val text = "Café au lait"
+        val file = scratch.resolve("local.mp3")
+        Files.write(file, mp3(2, byteArrayOf(0) + "engnote".toByteArray() + byteArrayOf(0) + text.toByteArray(Charsets.ISO_8859_1)))
+        assertEquals(text, DesktopEmbeddedLyrics.read(file))
+        assertEquals(text, DesktopEmbeddedLyrics.linesOf(text)?.single()?.text)
+    }
+
+    @Test
+    fun id3v23UsesDescriptionEndiannessForLyricsWithoutABom() {
+        val text = "夜曲"
+        val payload = byteArrayOf(1) + "eng".toByteArray() + byteArrayOf(0xFF.toByte(), 0xFE.toByte()) +
+            "desc".toByteArray(Charsets.UTF_16LE) + byteArrayOf(0, 0) + text.toByteArray(Charsets.UTF_16LE)
+        assertEquals(text, DesktopEmbeddedLyrics.fromBytes(mp3(3, payload)))
+    }
+
+    @Test
+    fun id3v24ReadsUtf8LrcAndRejectsTruncatedOrEncryptedFrames() {
+        val text = "[00:12.50]夜曲"
+        val payload = byteArrayOf(3) + "eng".toByteArray() + byteArrayOf(0) + text.toByteArray()
+        val tagged = mp3(4, payload)
+        assertEquals(text, DesktopEmbeddedLyrics.fromBytes(tagged))
+        val line = DesktopEmbeddedLyrics.linesOf(text)!!.single { it.text.isNotBlank() }
+        assertEquals("夜曲", line.text)
+        assertEquals(12_500L, line.timeMs)
+        assertNull(DesktopEmbeddedLyrics.fromBytes(tagged.copyOf(tagged.size - 1)))
+        assertNull(DesktopEmbeddedLyrics.fromBytes(mp3(4, payload, format = 0x04)))
+        assertNull(DesktopEmbeddedLyrics.linesOf("[ar:Somebody]\n[ti:Title]\n[00:00.00]"))
+    }
+
+    @Test
+    fun id3v24ResolvesFrameUnsynchronizationAndGrouping() {
+        val payload = byteArrayOf(0x20, 0) + "eng".toByteArray() + byteArrayOf(0, 0xFF.toByte(), 0, 0xE1.toByte())
+        assertEquals("ÿá", DesktopEmbeddedLyrics.fromBytes(mp3(4, payload, format = 0x42)))
+    }
+
+    private fun mp3(version: Int, payload: ByteArray, format: Int = 0): ByteArray {
+        fun synchsafe(size: Int) = byteArrayOf(
+            (size shr 21 and 127).toByte(), (size shr 14 and 127).toByte(),
+            (size shr 7 and 127).toByte(), (size and 127).toByte(),
+        )
+        val id = if (version == 2) "ULT" else "USLT"
+        val size = when (version) {
+            2 -> byteArrayOf(0, 0, payload.size.toByte())
+            3 -> byteArrayOf(0, 0, 0, payload.size.toByte())
+            else -> synchsafe(payload.size)
+        }
+        val frame = id.toByteArray() + size + (if (version == 2) byteArrayOf() else byteArrayOf(0, format.toByte())) + payload
+        return "ID3".toByteArray() + byteArrayOf(version.toByte(), 0, 0) + synchsafe(frame.size) + frame
+    }
+
     // ── Containers we do not recognise ────────────────────────────────────
 
     @Test
