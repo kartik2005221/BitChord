@@ -1,4 +1,4 @@
-# v1.13.0-beta.1 release checks
+# v1.13.0 desktop prerelease checks
 
 ## Stable checksum investigation
 
@@ -23,7 +23,7 @@ The Release workflow passed for `v1.13.0-beta.1` at master commit `6193f2ce`. It
 - (a) PASS — The AppImage, DEB, RPM, Windows setup, MSI, portable ZIP and SHA256SUMS are present. GitHub also shows both generated source archives.
 - (b) PASS — The six GitHub package digests match SHA256SUMS, and all six downloaded packages passed `sha256sum -c`. The downloaded manifest matches its GitHub digest.
 - (c) PASS — GitHub shows the published beta as a prerelease. The Latest link still resolves to `v1.12.1`.
-- (d) PASS — The published AppImage ran under Xvfb, About displayed `1.13.0-beta.1`, and no update prompt appeared. A separate default-profile run lasted over five minutes. Its socket trace detected YouTube DNS requests and none for `api.github.com` or `api.bitchord.kushagrasingh.in`. The app log showed no presence, Listen Together health or update check.
+- (d) FAIL — The published AppImage opened, About displayed `1.13.0-beta.1`, and no update prompt appeared. Untouched-profile startup made DNS requests for `www.youtube.com` and `music.youtube.com`. The trace showed no GitHub updater or BitChord service requests.
 
 With automatic updates enabled explicitly, no prompt appeared after 35 seconds. The updater reported a DNS failure, which prevented verifying a successful live in-app GitHub response. YouTube DNS also failed.
 
@@ -34,6 +34,10 @@ The Release workflow published `v1.13.0-beta.2` from master commit `a411421d`. T
 - (a) PASS. The Linux AppImage, DEB and RPM, Windows setup, MSI and portable ZIP, and SHA256SUMS are present. GitHub also provides both source archives.
 - (b) PASS. All six downloaded packages match SHA256SUMS and GitHub's asset digests. SHA256SUMS itself matches its GitHub digest.
 - (c) PASS. GitHub marks beta.2 as a published prerelease. The Latest URL still resolves to v1.12.1.
-- (d) PASS. The published AppImage opened under Xvfb, displayed `1.13.0-beta.2` in Settings and offered no update prompt. A default-profile socket trace over five minutes saw YouTube DNS queries and no updater or BitChord service DNS requests.
+- (d) FAIL. The published AppImage opened, displayed `1.13.0-beta.2` in Settings and offered no update prompt. Untouched-profile startup made DNS requests for `www.youtube.com` and `music.youtube.com`. The trace showed no GitHub updater or BitChord service requests.
 
 With updates off, the real Settings index showed the version and the automatic-update switch. Settings search found Open updater logs, the Developer link and Automatically check for updates. The index had no About row. [Settings index](evidence/beta2-settings-index.png) · [Developer search](evidence/beta2-settings-developer-search.png)
+
+## Fresh-profile network evidence
+
+Each published AppImage ran under Xvfb and `strace -f -t -s 256 -e trace=network` with empty home, Java preferences and XDG directories. No input or test preferences were sent to the app during tracing. Both runs attempted to resolve `www.youtube.com` for the visitor ID and `music.youtube.com` for Home, Explore and New releases. The environment could not resolve those hosts, so the captures demonstrate DNS traffic and attempted YouTube work. The app logs showed no update checks, presence pings or Listen Together health checks.
