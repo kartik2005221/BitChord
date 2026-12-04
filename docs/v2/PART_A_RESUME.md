@@ -17,6 +17,7 @@ Master has the launch gate, the beta verification, the quiet welcome fix, the wr
 | [#41 Search](https://github.com/kartik2005221/BitChord/pull/41) | `d5fd668b` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47379808237) |
 | [#40 Sleep timer](https://github.com/kartik2005221/BitChord/pull/40) | `b869c013` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47381833228) |
 | [#51 Player settings](https://github.com/kartik2005221/BitChord/pull/51) | `f9611f2e` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47383929970) |
-| [#50 Spatial limiter](https://github.com/kartik2005221/BitChord/pull/50) | `de66301d` | Pending after the 22:50 IST merge |
+| [#50 Spatial limiter](https://github.com/kartik2005221/BitChord/pull/50) | `de66301d` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47386078048) |
+| [#43 Artwork](https://github.com/kartik2005221/BitChord/pull/43) | `cf7a5000` | Pending after the 23:14 IST merge |
 
-Next in order are artwork #43, lyrics #42 and #44, liked downloads #52, Radio #49, and the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
+Next in order are lyrics #42 and #44, liked downloads #52, Radio #49, and the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
