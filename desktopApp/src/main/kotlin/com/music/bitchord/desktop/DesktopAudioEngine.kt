@@ -120,6 +120,7 @@ class DesktopPlaybackEngine internal constructor(
 
     @Volatile private var playbackSpeed = 1f
     @Volatile private var volume = 1f
+    @Volatile private var sleepTimerGain = 1f
     @Volatile private var paused = true
     // Volatile, every one of them: these are set from the UI thread when a setting changes and read
     // from the audio thread on the next block.
@@ -723,8 +724,11 @@ class DesktopPlaybackEngine internal constructor(
 
     fun setVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
-        sink.gain = volume
         _state.update { it.copy(volume = volume) }
+    }
+
+    internal fun setSleepTimerGain(value: Float) {
+        sleepTimerGain = value.coerceIn(0f, 1f)
     }
 
     /** Sets the source quality ceiling used the next time a track is resolved. */
@@ -1092,7 +1096,10 @@ class DesktopPlaybackEngine internal constructor(
         drainCommands()
         val track = current
         if (track == null || paused) {
-            if (paused) sink.pause()
+            if (paused) {
+                sink.pause()
+                sink.gain = volume * sleepTimerGain
+            }
             loopRuntime?.let(::loopPosition)
             if (paused && fadeRemaining > 0) publishBlend(playing = false)
             java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L)
@@ -1221,6 +1228,10 @@ class DesktopPlaybackEngine internal constructor(
             )
         }
         if (count > 0) track.trace?.mark("pcm")
+        // A timer can pause while this block is being processed. Read the pause state
+        // after the gain so restoring the multiplier cannot make a late block audible.
+        val outputGain = volume * sleepTimerGain
+        sink.gain = if (paused) 0f else outputGain
         val written = try {
             writePcmFully(samples, count, sink.format.channels.coerceAtLeast(1),
                 sink.format.bytesPerSample, sink::write) { framesWritten += it }
@@ -2021,7 +2032,7 @@ class DesktopPlaybackEngine internal constructor(
             _state.update { it.copy(isPlaying = false, error = "No audio output: ${failure.message}") }
             return
         }
-        sink.gain = volume
+        sink.gain = volume * sleepTimerGain
         framesWritten = sink.framesPlayed()
         speedProcessor = DesktopAudioSpeed(sink.format.channels, sink.format.sampleRate)
         spatial = DesktopSpatialAudio(sink.format.channels, sink.format.sampleRate)
@@ -2047,7 +2058,7 @@ class DesktopPlaybackEngine internal constructor(
         val positionUs = playhead.peek(framesWritten)
         sink.open(decoded.copy(bytesPerSample = precisionBytes(), isFloat = preferFloat))
             .onSuccess {
-                sink.gain = volume
+                sink.gain = volume * sleepTimerGain
                 framesWritten = sink.framesPlayed()
                 buildChain()
                 // A reopened line counts frames from zero again, so the clock has to be rebased
