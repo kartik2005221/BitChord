@@ -109,6 +109,9 @@ internal data class DesktopSongActions(
     val onShare: (Song) -> Unit,
     val onRemoveHistory: ((Song) -> Unit)? = null,
     val onSwitchMediaVersion: (() -> Unit)? = null,
+    val sleepTimerFadeOut: Boolean = true,
+    val onSleepTimerFadeOut: (Boolean) -> Unit = {},
+
 )
 
 /** The "…" beside the player's Like button, and the menu it opens. */
@@ -163,6 +166,8 @@ internal fun DesktopSongMenuFor(
         downloadInProgress = actions.downloadInProgress,
         sleepTimerMinutes = actions.sleepTimerMinutes,
         sleepAfterTrack = actions.sleepAfterTrack,
+        sleepTimerFadeOut = actions.sleepTimerFadeOut,
+        onSleepTimerFadeOut = actions.onSleepTimerFadeOut,
         onRevertToOriginal = onRevertToOriginal?.let { { it(); close() } },
         onUpgradeQuality = onUpgradeQuality?.let { { it(); close() } },
         // Rating stays open: the menu says what the rating now is, and closing it is the
@@ -197,6 +202,8 @@ internal fun DesktopSongMenu(
     onRemoveDownload: () -> Unit,
     sleepTimerMinutes: Int?,
     sleepAfterTrack: Boolean,
+    sleepTimerFadeOut: Boolean,
+    onSleepTimerFadeOut: (Boolean) -> Unit,
     /** Sends the playing track back to YouTube's own upload and keeps it there. */
     onRevertToOriginal: (() -> Unit)?,
     /** The way back from a revert, for a track pinned to YouTube's own upload. */
@@ -278,6 +285,12 @@ internal fun DesktopSongMenu(
                 selected = sleepAfterTrack,
                 onClick = onSleepAfterTrack,
             )
+            DesktopMenuDivider()
+            DesktopMenuRow(
+                icon = Icons.Rounded.Bedtime,
+                label = DesktopStrings["sleep_timer_fade_out", "Fade out before pausing"],
+                selected = sleepTimerFadeOut,
+            ) { onSleepTimerFadeOut(!sleepTimerFadeOut) }
             if (sleepTimerMinutes != null || sleepAfterTrack) {
                 DesktopMenuDivider()
                 DesktopMenuRow(Icons.Rounded.Bedtime, DesktopStrings["d_turn_off", "Turn off"]) { onSleepTimer(null) }

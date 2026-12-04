@@ -980,6 +980,11 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             request = YtMusicRepository::mixedForYou,
         )?.let { radioState = it }
     }
+    var sleepTimerFadeOut by remember { mutableStateOf(persistence.boolean("sleep_timer_fade_out", true)) }
+    fun setSleepTimerFadeOut(enabled: Boolean) {
+        sleepTimerFadeOut = enabled
+        persistence.saveBoolean("sleep_timer_fade_out", enabled)
+    }
     val sleepTimerMinutes by DesktopSleepTimer.minutes.collectAsState()
     val sleepAfterTrack by DesktopSleepTimer.afterTrack.collectAsState()
     var sleepTimerTick by remember { mutableStateOf(0L) }
@@ -2730,14 +2735,12 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             loadAutoplaySongs()
         }
     }
-    LaunchedEffect(Unit) {
-        while (currentCoroutineContext().isActive) {
-            delay(1_000L)
-            if (DesktopSleepTimer.isExpired()) {
-                DesktopSleepTimer.cancel()
-                playbackEngine.pause()
-            }
-        }
+    LaunchedEffect(playbackEngine, sleepTimerFadeOut) {
+        DesktopSleepTimer.watch(
+            fadeOut = sleepTimerFadeOut,
+            setGain = playbackEngine::setSleepTimerGain,
+            pause = playbackEngine::pause,
+        )
     }
     val playback by playbackEngine.state.collectAsState()
 
@@ -2956,6 +2959,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         downloadInProgress = song.videoId in downloadInProgress,
         sleepTimerMinutes = sleepTimerMinutes,
         sleepAfterTrack = sleepAfterTrack,
+        sleepTimerFadeOut = sleepTimerFadeOut,
+        onSleepTimerFadeOut = ::setSleepTimerFadeOut,
         onToggleDislike = ::toggleDislike,
         onAddToPlaylist = ::openTrackPlaylistPicker,
         onDownload = ::downloadSong,
@@ -4408,6 +4413,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         downloadInProgress = song.videoId in downloadInProgress,
         sleepTimerMinutes = sleepTimerMinutes,
         sleepAfterTrack = sleepAfterTrack,
+        sleepTimerFadeOut = sleepTimerFadeOut,
+        onSleepTimerFadeOut = ::setSleepTimerFadeOut,
         onToggleDislike = ::toggleDislike,
         onAddToPlaylist = ::openTrackPlaylistPicker,
         onDownload = ::downloadSong,
@@ -6060,6 +6067,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                     sleepTimerMinutes = sleepTimerMinutes,
                                     sleepAfterTrack = sleepAfterTrack,
                                     sleepRemainingMs = sleepRemainingMs,
+                                    sleepTimerFadeOut = sleepTimerFadeOut,
+                                    onSleepTimerFadeOut = ::setSleepTimerFadeOut,
                                     onSleepTimerCycle = ::cycleSleepTimer,
                                     sourceConfigs = sourceConfigs,
                                     sourceStatus = sourceStatus,
@@ -9463,6 +9472,8 @@ private fun DesktopSettingsScreen(
     sleepTimerMinutes: Int?,
     sleepAfterTrack: Boolean,
     sleepRemainingMs: Long?,
+    sleepTimerFadeOut: Boolean,
+    onSleepTimerFadeOut: (Boolean) -> Unit,
     onSleepTimerCycle: () -> Unit,
     sourceConfigs: List<DesktopSourceConfig>,
     sourceStatus: Map<String, String>,
@@ -9702,6 +9713,12 @@ private fun DesktopSettingsScreen(
                                             else -> "Pause playback after a while"
                                         },
                                     ) { onSleepTimerCycle() }
+                                    SettingsToggle(
+                                        DesktopStrings["sleep_timer_fade_out", "Fade out before pausing"],
+                                        DesktopStrings["sleep_timer_fade_out_subtitle", "Gradually lowers volume over the last 30 seconds"],
+                                        sleepTimerFadeOut,
+                                        onSleepTimerFadeOut,
+                                    )
                                 }
                             }
                             DesktopSettingsSection.LYRICS -> item(key = section.name) {
