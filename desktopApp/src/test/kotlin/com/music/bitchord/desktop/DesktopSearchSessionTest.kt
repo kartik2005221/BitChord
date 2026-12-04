@@ -1,6 +1,7 @@
 package com.music.bitchord.desktop
 
 import com.music.bitchord.data.model.SearchFilter
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,6 +9,30 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopSearchSessionTest {
+    @Test fun `library requests use the upstream catalogue filter and require sign in`() = runBlocking {
+        assertEquals("agIYBA==", SearchFilter.LIBRARY.params)
+        assertEquals(listOf(SearchFilter.LIBRARY), SearchFilter.entries.filter(SearchFilter::requiresAuth))
+        assertFalse(DesktopYouTubeAuth.isSignedIn)
+        val result = DesktopSearchClient.search("song", SearchFilter.LIBRARY)
+        assertEquals(LIBRARY_SEARCH_SIGN_IN, result.exceptionOrNull()?.message)
+    }
+
+    @Test fun `changing accounts invalidates outstanding and already displayed Library rows`() {
+        val session = DesktopSearchSession<String>()
+        session.bindAccount(1)
+        session.filter.value = SearchFilter.LIBRARY
+        session.edit("song")
+        val old = session.submit()!!
+        assertTrue(session.complete(old, listOf("first account")))
+        assertFalse(session.bindAccount(1))
+        assertTrue(session.bindAccount(2))
+        assertEquals(emptyList(), session.rows.value)
+        assertEquals("song", session.query.value)
+        val next = session.submit()!!
+        assertFalse(session.complete(old, listOf("late first account")))
+        assertTrue(session.complete(next, listOf("second account")))
+    }
+
     @Test fun `typing keeps landing until submit and clearing restores it`() {
         val session = DesktopSearchSession<String>()
         session.focus(true)

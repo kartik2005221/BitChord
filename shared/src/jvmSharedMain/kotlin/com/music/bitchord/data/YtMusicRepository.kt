@@ -325,15 +325,28 @@ object YtMusicRepository {
      * search responsive; the UI asks [searchContinuation] for later pages as
      * the listener reaches the end of the list.
      */
-    suspend fun searchPage(query: String, filter: SearchFilter): Result<SearchPage> =
-        call("search:${filter.name}") {
-            InnertubeParser.parseSearchPage(
-                Innertube.search(query, filter.params),
-                includeVideos = filter == SearchFilter.VIDEOS,
-            ).let { page ->
-                SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+    suspend fun searchPage(
+        query: String,
+        filter: SearchFilter,
+        checkSession: (() -> Unit)? = null,
+    ): Result<SearchPage> = call("search:${filter.name}") {
+        val guard = if (filter.requiresAuth) {
+            val cookie = Innertube.cookie ?: throw Innertube.NotSignedInException()
+            val verifyAccount: () -> Unit = {
+                check(Innertube.cookie == cookie) { "The active YouTube Music account changed" }
+                checkSession?.invoke()
             }
+            verifyAccount
+        } else {
+            checkSession
         }
+        InnertubeParser.parseSearchPage(
+            Innertube.search(query, filter.params, guard),
+            includeVideos = filter == SearchFilter.VIDEOS,
+        ).let { page ->
+            SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+        }
+    }
 
     /** Fetches the next page of a search only when the result list needs it. */
     suspend fun searchContinuation(token: String, filter: SearchFilter): Result<SearchPage> = call("search:continuation") {
