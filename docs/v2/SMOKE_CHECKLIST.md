@@ -104,3 +104,19 @@ Seeded 141 plays across two tracks without album metadata and three plays across
 5. Search in Add to playlists, select two disposable destinations and add a short album. Verify their contents on the service. Open a tagged local two-disc album and check disc order and tracks 2 and 10.
 6. With a verified Spotify login, pin a playlist, reconnect to the same account, and restart offline. Check that the pin remains available. Switch to a second test account and check that the first account's Liked Songs stays private.
 7. Play a track with an accented title and another with a CJK title and credited romanization. Check artist, version and duration when the source changes. Compare a studio recording with a live version.
+
+## Part A Fedora review
+
+Use the `1.13.0-part-a-review` AppImage and record the digest before launching. Keep the original author's servers blocked. Run these checks on GNOME/Wayland with your own local data. In the report, omit account names, server credentials and private track history.
+
+1. With a fresh profile, leave Welcome untouched for five minutes. Check that it sends no network requests. Select **Skip For Now** and check that Home now loads YouTube Music. Repeat an ordinary launch with your existing profile and time from starting the process to Home ready.
+2. Open an account playlist from its pin, then from Library or Downloads. Check that only the entry you used is highlighted and Back and Forward restore the right highlight. Drag a pin in the expanded sidebar and collapsed rail, then restart and check the order.
+3. Search the catalogue, then switch to Library. Check results for a known saved song or album. Use keyboard and mouse to open the song actions, and check that returning to the result restores focus.
+4. Play a long-titled track. On Now Playing, check that the opening words stay visible after eight seconds. Toggle total duration, Hide Lyrics Preview and Spotify Canvas. Open the full lyrics view with the preview hidden. Try time-synced and translated lyrics, embedded local lyrics and a file with embedded cover art.
+5. Set a short sleep timer and keep playback running through the end. Check that the audio fades without moving the volume slider. Cancel or replace a timer during its fade and check that volume returns. Try the spatial limiter on a loud track and check for clipping or dropouts.
+6. While playing on the laptop speakers, save `pactl list sinks`, `wpctl status` and a screenshot of the app's Audio output list. Look for System default and Speakers. Switch between them, then connect and disconnect another device. Compare the track log for stream restarts and confirm the audible route.
+7. Open Listen Together with the configured Render server asleep. Check that the dialog shows progress and becomes online without a click on **Test**. Confirm the visible nickname before starting a test party. Close during a retry and check that requests stop. Use **Test** to restart the check.
+8. With a disposable signed-in profile, enable liked-song downloads with a small cap. Check the first-fill estimate, pause at the cap and retry after an offline failure. Open Radio and verify Play, Shuffle and Save as playlist from the same preview. Confirm that an action from a previous account cannot change the new account's playback or library.
+9. With test Last.fm and ListenBrainz accounts, finish a track offline and reconnect. Confirm delivery in each account. Record an ambiguous lost-response outcome separately if you can reproduce one. Keep the updater checks opt-in and use a disposable package for an install test.
+
+Record physical output and provider results separately from the packaged Linux CI runs. [Part A run record](PART_A_RESUME.md) · [Evidence from the packaged candidate](evidence/part-a-review)
