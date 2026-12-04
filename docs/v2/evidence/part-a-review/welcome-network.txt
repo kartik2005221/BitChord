@@ -1,0 +1,5 @@
+Part A review AppImage, isolated profile on Xvfb
+Method: strace -f -tt -s 256 -e trace=network
+PASS: zero IPv4 or IPv6 endpoint attempts in 300 seconds without input.
+PASS: clicking Skip For Now rendered Home and began YouTube network attempts.
+The runner could not resolve YouTube, so this verifies the request boundary and the Home shell.
