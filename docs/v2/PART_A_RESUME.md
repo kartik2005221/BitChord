@@ -12,4 +12,11 @@ A combined local candidate built from `b7dab50e` is labeled `1.13.0-part-a-revie
 
 Master has the launch gate, the beta verification, the quiet welcome fix, the wrapped title, the sound-server list and the Listen Together wake-up fix. The packaged launch check after [#59](https://github.com/kartik2005221/BitChord/pull/59) passed at `6b76353f`. [Master run](https://github.com/kartik2005221/BitChord/actions/runs/47377634966)
 
-Search [#41](https://github.com/kartik2005221/BitChord/pull/41) merged as `d5fd668b` on December 4 at 22:16 IST. The Linux packaged launch and Windows jobs passed. Sleep timer [#40](https://github.com/kartik2005221/BitChord/pull/40) merged as `b869c013` at 22:27 IST. The sleep timer's packaged Linux and Windows jobs passed. Player settings [#51](https://github.com/kartik2005221/BitChord/pull/51) merged as `f9611f2e` at 22:39 IST. Wait for that push's Linux packaged launch and Windows jobs before merging spatial limiter #50. Then merge artwork #43, lyrics #42 and #44, liked downloads #52, Radio #49, and the evidence #55, one at a time with a master check after each. The combined tree merged the feature changes in that order without conflicts. [Search master run](https://github.com/kartik2005221/BitChord/actions/runs/47379808237) · [Sleep timer master run](https://github.com/kartik2005221/BitChord/actions/runs/47381833228) · [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
+| Part A PR | Master commit | Packaged Linux launch and Windows |
+| --- | --- | --- |
+| [#41 Search](https://github.com/kartik2005221/BitChord/pull/41) | `d5fd668b` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47379808237) |
+| [#40 Sleep timer](https://github.com/kartik2005221/BitChord/pull/40) | `b869c013` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47381833228) |
+| [#51 Player settings](https://github.com/kartik2005221/BitChord/pull/51) | `f9611f2e` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47383929970) |
+| [#50 Spatial limiter](https://github.com/kartik2005221/BitChord/pull/50) | `de66301d` | Pending after the 22:50 IST merge |
+
+Next in order are artwork #43, lyrics #42 and #44, liked downloads #52, Radio #49, and the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
