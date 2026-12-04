@@ -3,11 +3,11 @@ package com.music.bitchord.desktop
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import org.junit.Rule
 import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.ShelfItem
@@ -17,9 +17,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class DesktopRadioPageTest {
-    @OptIn(ExperimentalTestApi::class)
+    @get:Rule
+    val compose = createComposeRule()
+
     @Test
-    fun displaysEachStateAndOpensThePlaylistRatherThanItsTrack() = runDesktopComposeUiTest(width = 800, height = 720) {
+    fun displaysEachStateAndReusesThePreviewForPlaybackAndSave(): Unit = with(compose) {
         val signedIn = mutableStateOf(false)
         val enabled = mutableStateOf(true)
         val mix = ShelfItem("Mix Test", "For you", null, videoId = "track", browseId = "VLRDmix")
