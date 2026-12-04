@@ -3667,7 +3667,12 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             }
             DesktopStartupDiagnostics.record(DesktopStartupDiagnostics.Milestone.DOWNLOAD_VERIFY)
         }
-        loadHome()
+    }
+
+    // The welcome screen can be used offline. Only start the Home requests
+    // once the listener finishes welcome.
+    LaunchedEffect(showFirstLaunchWelcome) {
+        if (!showFirstLaunchWelcome) loadHome()
     }
 
     // The feed is the account's: signing in, out or across to another channel is a different Home,
@@ -5263,6 +5268,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                     if (welcomeBusy == null) {
                         try {
                             DesktopWelcomeOnboarding.complete(welcomeLaunch)
+                            startDesktopYouTubeResolver()
                             showFirstLaunchWelcome = false
                             welcomeError = null
                         } catch (failure: Exception) {
