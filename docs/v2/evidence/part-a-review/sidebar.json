@@ -1,0 +1,16 @@
+{
+  "expanded": {
+    "reordered_only_after_release": true,
+    "drag_did_not_open_playlist": true,
+    "pin_click_selected_only_the_pin": true,
+    "back_restored_downloads_selection": true,
+    "alt_right_restored_pin_selection": true
+  },
+  "collapsed": {
+    "reordered_only_after_release": true,
+    "drag_did_not_open_playlist": true,
+    "pin_click_selected_only_the_pin": true,
+    "back_restored_downloads_selection": true,
+    "alt_right_restored_pin_selection": true
+  }
+}
