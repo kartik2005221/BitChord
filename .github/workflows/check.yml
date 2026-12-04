@@ -2,7 +2,7 @@ name: Check
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
 
 concurrency:
@@ -54,6 +54,32 @@ jobs:
       - name: Packaged player Material3 linkage
         shell: bash
         run: bash desktopApp/packaging/tests/material3-linkage.sh desktopApp/build/compose/binaries/main/app/BitChord/lib/app
+
+      - name: Build the AppImage for the launch check
+        run: |
+          curl -fL --retry 3 --silent --show-error -o "$RUNNER_TEMP/appimagetool.AppImage" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool.AppImage"
+          bash desktopApp/packaging/appimage.sh \
+            desktopApp/build/compose/binaries/main/app/BitChord \
+            "$RUNNER_TEMP/BitChord-launch.AppImage" "$RUNNER_TEMP/appimagetool.AppImage"
+
+      - name: Packaged launch, playback and hover
+        run: |
+          OMP_THREAD_LIMIT=1 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' /usr/bin/python3 \
+            desktopApp/packaging/tests/linux-launch-smoke.py "$RUNNER_TEMP/BitChord-launch.AppImage" \
+            --output "$RUNNER_TEMP/bit-chord-launch-smoke"
+
+      - name: Upload packaged launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-linux-launch-evidence
+          path: |
+            ${{ runner.temp }}/bit-chord-launch-smoke/*.png
+            ${{ runner.temp }}/bit-chord-launch-smoke/results.json
+            ${{ runner.temp }}/bit-chord-launch-smoke/app.log
+          if-no-files-found: ignore
 
       - name: Linux packaged collection menus
         run: |

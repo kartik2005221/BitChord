@@ -41,9 +41,12 @@ class NativeInput:
         self.display = self.xlib.XOpenDisplay(None)
         assert self.display, "A private X11 display is required"
 
-    def click(self, point):
+    def move(self, point):
         self.xtst.XTestFakeMotionEvent(self.display, -1, *point, 0)
         self.xlib.XSync(self.display, 0)
+
+    def click(self, point):
+        self.move(point)
         # Let Compose process hover before clicking a row action.
         time.sleep(0.08)
         self.xtst.XTestFakeButtonEvent(self.display, 1, 1, 0)
@@ -138,7 +141,7 @@ def exercise_menu(native, label, button, probe, output):
     return {"passed": True, "seconds_visible": round(elapsed, 3)}
 
 
-def seed_preferences(seed, output, launcher):
+def seed_preferences(seed, output, launcher, *extra_args):
     artwork = Image.new("RGB", (280, 280), (69, 187, 187))
     ImageDraw.Draw(artwork).ellipse((42, 42, 238, 238), fill=MAGENTA)
     artwork.save(output / "artwork.png")
@@ -146,7 +149,7 @@ def seed_preferences(seed, output, launcher):
         (output / name).mkdir()
     subprocess.run(
         ["java", f"-Djava.util.prefs.userRoot={output / 'prefs'}",
-         str(seed), str(output / "artwork.png"), str(launcher)],
+         str(seed), str(output / "artwork.png"), str(launcher), *map(str, extra_args)],
         check=True,
     )
     return {
