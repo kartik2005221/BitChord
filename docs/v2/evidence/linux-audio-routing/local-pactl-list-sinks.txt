@@ -12,7 +12,7 @@ Sink #0
 	Base Volume: 65536 / 100% / 0.00 dB
 	Monitor Source: fixture_speakers.monitor
 	Latency: 1896341 usec, configured 2000000 usec
-	Flags: DECIBEL_VOLUME LATENCY SET_FORMATS 
+	Flags: DECIBEL_VOLUME LATENCY SET_FORMATS
 	Properties:
 		device.description = "Speakers"
 		device.class = "abstract"
@@ -34,7 +34,7 @@ Sink #1
 	Base Volume: 65536 / 100% / 0.00 dB
 	Monitor Source: fixture_headphones.monitor
 	Latency: 1896248 usec, configured 2000000 usec
-	Flags: DECIBEL_VOLUME LATENCY SET_FORMATS 
+	Flags: DECIBEL_VOLUME LATENCY SET_FORMATS
 	Properties:
 		device.description = "Headphones"
 		device.class = "abstract"
