@@ -1,0 +1,5 @@
+Fresh profile, no input for 300 seconds. First IPv4 or IPv6 endpoint and first YouTube DNS datagrams occurred after clicking Skip For Now. Resolver address redacted.
+
+16598 04:53:09.230214 connect(162, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("[resolver]")}, 16) = 0
+16598 04:53:09.230724 sendmmsg(162, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="p\266\1\0\0\1\0\0\0\0\0\0\5music\7youtube\3com\0\0\1\0\1", iov_len=35}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=35}, {msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="P\261\1\0\0\1\0\0\0\0\0\0\5music\7youtube\3com\0\0\34\0\1", iov_len=35}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=35}], 2, MSG_NOSIGNAL) = 2
+16598 04:53:09.231778 sendmmsg(162, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="p\266\1\0\0\1\0\0\0\0\0\0\5music\7youtube\3com\0\0\1\0\1", iov_len=35}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=35}, {msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="P\261\1\0\0\1\0\0\0\0\0\0\5music\7youtube\3com\0\0\34\0\1", iov_len=35}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=35}], 2, MSG_NOSIGNAL) = 2
