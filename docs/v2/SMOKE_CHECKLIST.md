@@ -120,3 +120,9 @@ Use the `1.13.0-part-a-review` AppImage and record the digest before launching. 
 9. With test Last.fm and ListenBrainz accounts, finish a track offline and reconnect. Confirm delivery in each account. Record an ambiguous lost-response outcome separately if you can reproduce one. Keep the updater checks opt-in and use a disposable package for an install test.
 
 Record physical output and provider results separately from the packaged Linux CI runs. [Part A run record](PART_A_RESUME.md) · [Evidence from the packaged candidate](evidence/part-a-review)
+
+### Combined AppImage observations
+
+- The signed-out AppImage found all five Settings rows for total duration, lyrics preview, Spotify Canvas, liked-song downloads and sleep fade. Clicking the total duration and lyrics preview switches changed Now Playing from remaining time and a preview strip to total duration without the strip. The full lyrics view still opened. [Default](evidence/part-a-review/player-default.png) · [Settings applied](evidence/part-a-review/player-options-active.png) · [Full lyrics view](evidence/part-a-review/lyrics-panel.png)
+- Local Music indexed a synthetic FLAC containing original image metadata and four timestamped lyric lines. Its image appeared in the library and the player. The active line advanced from the first to the second while the track played. [Local Music cover](evidence/part-a-review/embedded-cover-library.png) · [Timed lyrics](evidence/part-a-review/embedded-lyrics-advanced.png)
+- Ctrl+K opened Quick Search from the signed-out Search page, keyboard input reached the query field, and Escape returned to Search. The account-scoped Library path needs a live signed-in test. [Quick Search](evidence/part-a-review/quick-search-typed.png) · [Search restored](evidence/part-a-review/search-restored.png)
