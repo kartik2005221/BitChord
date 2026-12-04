@@ -1,6 +1,11 @@
 package com.music.bitchord.desktop
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * PipeWire's PulseAudio compatibility API exposes real desktop sinks (including Bluetooth),
@@ -12,27 +17,52 @@ internal object DesktopLinuxPulseAudio {
     private val processId = ProcessHandle.current().pid().toString()
 
     private fun command(vararg args: String): String? = runCatching {
-        val process = ProcessBuilder(listOf("pactl") + args.toList())
-            .redirectErrorStream(true).start()
-        if (!process.waitFor(1500, TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly()
-            return@runCatching null
+        val builder = ProcessBuilder(listOf("pactl") + args.toList())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+        builder.environment()["LC_ALL"] = "C"
+        val process = builder.start()
+        try {
+            val output = CompletableFuture.supplyAsync {
+                process.inputStream.bufferedReader().use { it.readText() }
+            }
+            if (!process.waitFor(1500, TimeUnit.MILLISECONDS) || process.exitValue() != 0) {
+                return@runCatching null
+            }
+            output.get(500, TimeUnit.MILLISECONDS)
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
         }
-        if (process.exitValue() != 0) return@runCatching null
-        process.inputStream.bufferedReader().use { it.readText() }
     }.getOrNull()
 
-    fun sinks(): List<DesktopAudioDevice>? {
-        val listing = command("list", "sinks") ?: return null
-        val sections = Regex("(?m)^Sink #").split(listing).drop(1)
-        return sections.mapNotNull { section ->
-            val name = Regex("(?m)^\\s*Name: (.+)$").find(section)?.groupValues?.get(1)?.trim()
-                ?: return@mapNotNull null
-            val description = Regex("(?m)^\\s*Description: (.+)$")
-                .find(section)?.groupValues?.get(1)?.trim().orEmpty()
-            DesktopAudioDevice(PREFIX + name, description.ifBlank { name }, "PipeWire / PulseAudio")
+    fun sinks(): List<DesktopAudioDevice>? = command("--format=json", "list", "sinks")
+        ?.let { runCatching { parseSinks(it) }.getOrNull() }
+
+    internal fun parseSinks(listing: String): List<DesktopAudioDevice> {
+        val sinks = Json.parseToJsonElement(listing) as JsonArray
+        return sinks.mapNotNull { entry ->
+            val sink = entry as? JsonObject ?: return@mapNotNull null
+            val name = sink.text("name") ?: return@mapNotNull null
+            val properties = sink["properties"] as? JsonObject
+            if (properties?.text("media.class") in setOf("Stream/Output/Audio", "Audio/Source")) {
+                return@mapNotNull null
+            }
+            // Follow port availability. An unknown port is normal for built-in
+            // speakers, USB devices or Bluetooth without jack detection.
+            val ports = (sink["ports"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            val usable = ports.filter { it.text("availability") !in setOf("not available", "no") }
+            if (ports.isNotEmpty() && usable.isEmpty()) return@mapNotNull null
+            val active = usable.firstOrNull { it.text("name") == sink.text("active_port") }
+            val label = when (active?.text("type")) {
+                "Speaker" -> "Speakers"
+                "Headphones" -> "Headphones"
+                else -> active?.text("description") ?: sink.text("description") ?: name
+            }
+            DesktopAudioDevice(PREFIX + name, label, "PipeWire / PulseAudio")
         }.distinctBy { it.id }
     }
+
+    private fun JsonObject.text(key: String): String? =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
 
     /** Moves only streams owned by this app process, never other applications' audio. */
     fun route(selectedId: String) {
@@ -62,5 +92,5 @@ internal object DesktopLinuxPulseAudio {
         }
     }
 
-    fun snapshot(): String = command("list", "short", "sinks").orEmpty()
+    fun snapshot(): List<DesktopAudioDevice>? = sinks()?.sortedBy { it.id }
 }

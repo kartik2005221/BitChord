@@ -56,7 +56,10 @@ internal object DesktopAudioDevices {
                 return endpoints
             }
         }
-        val mixers = runCatching {
+        if (DesktopPlatform.isLinux) {
+            DesktopLinuxPulseAudio.sinks()?.let { return it }
+        }
+        return runCatching {
             AudioSystem.getMixerInfo()
                 .filter { info ->
                     runCatching {
@@ -66,11 +69,6 @@ internal object DesktopAudioDevices {
                 .map { DesktopAudioDevice(it.name, it.name, it.description.orEmpty()) }
                 .distinctBy { it.id }
         }.getOrDefault(emptyList())
-        if (DesktopPlatform.isLinux) {
-            val sinks = DesktopLinuxPulseAudio.sinks()
-            if (sinks != null) return sinks + mixers
-        }
-        return mixers
     }
 
     /**
