@@ -3,6 +3,7 @@ package com.music.bitchord.desktop
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
@@ -29,6 +30,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.math.min
 
@@ -44,10 +46,31 @@ object DesktopScrobbling {
     private const val LISTENBRAINZ_ENDPOINT = "https://api.listenbrainz.org/1/submit-listens"
 
     private val client = HttpClient(CIO) {
+        install(HttpTimeout) { requestTimeoutMillis = 20_000 }
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val outbox = DesktopScrobbleOutbox(
+        Path.of(System.getProperty("user.home"), ".bitchord", "scrobble-outbox.json"),
+    )
+    private val flushRequests = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            while (true) {
+                try {
+                    outbox.drain(::canSend, ::sendQueued)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    DesktopTrackLog.log("Could not read or update the scrobble outbox: ${failure.message}")
+                }
+                kotlinx.coroutines.withTimeoutOrNull(60_000) { flushRequests.receive() }
+            }
+        }
+    }
     private var activeSongId: String? = null
+    private var activeQueueEntry: String? = null
     private var activeStartedAtMs = 0L
     private var timerStartedAtMs = 0L
     private var remainingMs = 0L
@@ -113,13 +136,12 @@ object DesktopScrobbling {
 
     suspend fun updateNowPlaying(song: Song): Result<Unit> = runCatching {
         if (lastFmConfigured) updateLastFm(song)
-        if (listenBrainzConfigured) submitListenBrainz(song, "playing_now", 0L, song.durationMillis(), 0L)
+        if (listenBrainzConfigured) postListenBrainz(listenBrainzToken()!!, "playing_now", song.artist.forListenBrainz(), song.title,
+            song.albumName, song.durationMillis(), 0L)
     }
 
     suspend fun scrobble(song: Song): Result<Unit> = runCatching {
-        val timestamp = System.currentTimeMillis() / 1_000L
-        if (lastFmConfigured) submitLastFm(song, timestamp)
-        if (listenBrainzConfigured) submitListenBrainz(song, "single", activeStartedAtMs, song.durationMillis(), timestamp)
+        enqueue(listensFor(song, System.currentTimeMillis() / 1_000L, includeListenBrainz = true))
     }
 
     /**
@@ -137,9 +159,10 @@ object DesktopScrobbling {
     @Synchronized
     fun onPlaybackStateChanged(state: DesktopPlaybackState) {
         val song = state.song ?: return
-        if (song.videoId != activeSongId) {
+        if (song.videoId != activeSongId || song.queueEntryId != activeQueueEntry) {
             scrobbleJob?.cancel()
             activeSongId = song.videoId
+            activeQueueEntry = song.queueEntryId
             activeStartedAtMs = System.currentTimeMillis()
             timerStartedAtMs = 0L
             remainingMs = 0L
@@ -161,43 +184,73 @@ object DesktopScrobbling {
         if (remainingMs > 0L && scrobbleJob?.isActive != true) {
             timerStartedAtMs = System.currentTimeMillis()
             val id = song.videoId
+            val start = activeStartedAtMs
+            val waitMs = remainingMs
             scrobbleJob = scope.launch {
-                delay(remainingMs)
-                val shouldSend = synchronized(this@DesktopScrobbling) {
-                    if (activeSongId != id || lastFmScrobbled) false
+                delay(waitMs)
+                val events = synchronized(this@DesktopScrobbling) {
+                    if (activeSongId != id || activeStartedAtMs != start || lastFmScrobbled) emptyList()
                     else {
                         lastFmScrobbled = true
                         remainingMs = 0L
                         timerStartedAtMs = 0L
-                        true
+                        listensFor(song, activeStartedAtMs / 1_000L, includeListenBrainz = false)
                     }
                 }
-                if (shouldSend && lastFmConfigured) {
-                    submitLastFm(song, activeStartedAtMs / 1_000L)
-                }
+                enqueueFromPlayback(events)
             }
         }
     }
 
-    /** Sends ListenBrainz's finished listen and avoids duplicate Last.fm sends. */
+    /** Both callbacks use the same start time, so Last.fm gets a single event. */
+    @Synchronized
     fun onPlaybackEnded(song: Song) {
-        val startedAt = synchronized(this) {
-            scrobbleJob?.cancel()
-            timerStartedAtMs = 0L
-            activeStartedAtMs.takeIf { activeSongId == song.videoId } ?: System.currentTimeMillis()
+        val startedAt = activeStartedAtMs.takeIf { activeSongId == song.videoId } ?: return
+        scrobbleJob?.cancel()
+        activeSongId = null
+        activeQueueEntry = null
+        timerStartedAtMs = 0L
+        val eligible = song.durationMillis() > DesktopScrobbleSettings.minDuration.value * 1_000L
+        val events = listensFor(song, startedAt / 1_000L, includeListenBrainz = true)
+            .filter { it.service != DesktopScrobbleService.LAST_FM || eligible || lastFmScrobbled }
+        scope.launch { enqueueFromPlayback(events) }
+    }
+
+    private fun listensFor(song: Song, timestamp: Long, includeListenBrainz: Boolean) = buildList {
+        if (lastFmConfigured && DesktopScrobbleSettings.lastfmScrobble.value) {
+            add(DesktopQueuedListen(DesktopScrobbleService.LAST_FM, lastFmAccount(), timestamp,
+                song.artist.forLastFm(), song.title, song.albumName, song.durationMillis()))
         }
-        scope.launch {
-            try {
-                val minDurationMs = DesktopScrobbleSettings.minDuration.value * 1_000L
-                if (!lastFmScrobbled && lastFmConfigured && song.durationMillis() > minDurationMs) {
-                    submitLastFm(song, startedAt / 1_000L)
-                }
-                if (listenBrainzConfigured) {
-                    submitListenBrainz(song, "single", startedAt, song.durationMillis(), System.currentTimeMillis() / 1_000L)
-                }
-            } catch (_: CancellationException) {
-                throw CancellationException()
-            }
+        if (includeListenBrainz && listenBrainzConfigured) {
+            add(DesktopQueuedListen(DesktopScrobbleService.LISTENBRAINZ, credentialId(listenBrainzToken()!!),
+                timestamp, song.artist.forListenBrainz(), song.title, song.albumName, song.durationMillis()))
+        }
+    }
+
+    private fun lastFmAccount(): String = DesktopScrobbleSettings.lastfmUsername.value.trim().lowercase()
+        .ifBlank { credentialId(sessionKey().orEmpty()) }
+
+    private fun credentialId(value: String): String =
+        java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray()))
+
+    private fun canSend(event: DesktopQueuedListen): Boolean = when (event.service) {
+        DesktopScrobbleService.LAST_FM -> lastFmConfigured && DesktopScrobbleSettings.lastfmScrobble.value &&
+            event.account == lastFmAccount()
+        DesktopScrobbleService.LISTENBRAINZ -> listenBrainzConfigured &&
+            event.account == credentialId(listenBrainzToken().orEmpty())
+    }
+
+    private suspend fun enqueue(events: List<DesktopQueuedListen>) {
+        if (events.isEmpty()) return
+        outbox.enqueue(events)
+        flushRequests.trySend(Unit)
+    }
+
+    private suspend fun enqueueFromPlayback(events: List<DesktopQueuedListen>) {
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { enqueue(events) }
+        } catch (failure: Exception) {
+            DesktopTrackLog.log("Could not save a completed listen: ${failure.message}")
         }
     }
 
@@ -223,17 +276,33 @@ object DesktopScrobbling {
         postLastFm(values)
     }
 
-    private suspend fun submitLastFm(song: Song, timestamp: Long) {
-        if (!DesktopScrobbleSettings.lastfmScrobble.value) return
-        val values = linkedMapOf(
-            "api_key" to apiKey!!,
-            "artist" to song.artist.forLastFm(),
-            "method" to "track.scrobble",
-            "sk" to sessionKey()!!,
-            "timestamp" to timestamp.toString(),
-            "track" to song.title,
-        )
-        postLastFm(values)
+    private suspend fun sendQueued(event: DesktopQueuedListen): Boolean {
+        // Recheck the selected account immediately before capturing credentials.
+        if (!canSend(event)) return false
+        return when (event.service) {
+            DesktopScrobbleService.LAST_FM -> {
+                val key = sessionKey() ?: return false
+                if (lastFmAccount() != event.account) return false
+                val values = linkedMapOf(
+                    "api_key" to (apiKey ?: return false),
+                    "artist" to event.artist,
+                    "method" to "track.scrobble",
+                    "sk" to key,
+                    "timestamp" to event.timestamp.toString(),
+                    "track" to event.track,
+                )
+                val result = Json.parseToJsonElement(postLastFm(values)).jsonObject
+                val accepted = result["scrobbles"]?.jsonObject?.get("@attr")?.jsonObject?.get("accepted")
+                accepted?.jsonPrimitive?.contentOrNull == "1"
+            }
+            DesktopScrobbleService.LISTENBRAINZ -> {
+                val token = listenBrainzToken() ?: return false
+                if (credentialId(token) != event.account) return false
+                postListenBrainz(token, "single", event.artist, event.track, event.album,
+                    event.durationMs, event.timestamp)
+                true
+            }
+        }
     }
 
     private fun String.forLastFm(): String =
@@ -262,16 +331,18 @@ object DesktopScrobbling {
         return body
     }
 
-    private suspend fun submitListenBrainz(
-        song: Song,
+    private suspend fun postListenBrainz(
+        token: String,
         listenType: String,
-        startMs: Long,
+        artist: String,
+        track: String,
+        album: String?,
         durationMs: Long,
         timestamp: Long,
     ) {
         val isPlayingNow = listenType == "playing_now"
         val response = client.post(LISTENBRAINZ_ENDPOINT) {
-            header("Authorization", "Token ${listenBrainzToken()!!}")
+            header("Authorization", "Token $token")
             contentType(ContentType.Application.Json)
             setBody(
                 buildJsonObject {
@@ -281,18 +352,16 @@ object DesktopScrobbling {
                             buildJsonObject {
                                 if (!isPlayingNow) put("listened_at", timestamp)
                                 putJsonObject("track_metadata") {
-                                    put("artist_name", song.artist.forListenBrainz())
-                                    put("track_name", song.title)
-                                    song.albumName?.let { put("release_name", it) }
+                                    put("artist_name", artist)
+                                    put("track_name", track)
+                                    album?.let { put("release_name", it) }
                                     putJsonObject("additional_info") {
                                         put("submission_client", "BitChord")
                                         if (isPlayingNow) {
                                             put("position_ms", 0L)
                                             if (durationMs > 0) put("duration_ms", durationMs)
-                                        } else {
-                                            put("start_ms", startMs)
-                                            put("end_ms", durationMs)
-                                            if (durationMs > 0) put("duration_ms", durationMs)
+                                        } else if (durationMs > 0) {
+                                            put("duration_ms", durationMs)
                                         }
                                     }
                                 }

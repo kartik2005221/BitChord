@@ -70,8 +70,9 @@ class DesktopUpdateReliabilityTest {
             val job = launch { downloader.download(release(), dir) { _, _ -> cancel() } }
             job.join(); assertTrue(job.isCancelled)
             val next = downloader.download(release(), dir) { _, _ -> }
-            assertNotEquals(previous, next)
-            assertContentEquals(bytes, Files.readAllBytes(previous)); assertContentEquals(bytes, Files.readAllBytes(next))
+            assertNotEquals(previous.file, next.file)
+            assertEquals(hash(), next.publishedSha256)
+            assertContentEquals(bytes, Files.readAllBytes(previous.file)); assertContentEquals(bytes, Files.readAllBytes(next.file))
             assertFalse(Files.walk(dir).use { it.anyMatch { path -> path.toString().endsWith(".part") } })
         } finally { dir.toFile().deleteRecursively() }
     }
@@ -142,6 +143,41 @@ class DesktopUpdateReliabilityTest {
             assertTrue(Files.exists(installed))
         } finally { finish.countDown(); scope.cancel(); dir.toFile().deleteRecursively() }
     }
+    @Test fun modifiedStagedUpdateCannotStartTheInstaller() = runBlocking {
+        val dir = Files.createTempDirectory("updater-tamper")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val candidate = release()
+            val asset = requireNotNull(candidate.asset)
+            val windows = candidate.copy(asset = asset.copy(
+                name = asset.name.replace("-linux-x86_64.AppImage", "-windows-x64-setup.exe"),
+                url = asset.url.replace("-linux-x86_64.AppImage", "-windows-x64-setup.exe"),
+            ))
+            val prepareCalls = AtomicInteger()
+            val service = DesktopUpdateService(
+                UpdateInstallation(UpdateFormat.WINDOWS_SETUP),
+                discover = { _, _ -> windows },
+                downloader = DesktopUpdateDownloader { ByteArrayInputStream(bytes) },
+                scope = scope,
+                directory = dir,
+                prepare = { _, _, _, _ -> prepareCalls.incrementAndGet(); error("unexpected installer") },
+            )
+            service.check()
+            withTimeout(5000) { service.state.first { it.phase == UpdatePhase.AVAILABLE } }
+            service.download()
+            val ready = withTimeout(5000) { service.state.first { it.phase == UpdatePhase.READY } }
+            assertEquals(asset.sha256, ready.hash)
+            Files.write(requireNotNull(ready.file), byteArrayOf(0))
+            service.install { error("unexpected exit") }
+            val rejected = withTimeout(5000) { service.state.first { it.phase == UpdatePhase.FAILED } }
+            assertTrue(rejected.error.orEmpty().contains("published size"))
+            assertEquals(0, prepareCalls.get())
+        } finally {
+            scope.cancel()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun packageOwnerQueriesUseCanonicalLauncherAndExactManagerFlags() {
         if (!DesktopPlatform.isLinux) return
         val dir = Files.createTempDirectory("updater-ownership")

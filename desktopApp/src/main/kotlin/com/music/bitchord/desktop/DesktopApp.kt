@@ -266,6 +266,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -505,7 +506,7 @@ internal fun desktopColorScheme(): androidx.compose.material3.ColorScheme {
 internal fun desktopTypography(mode: DesktopFontMode = DesktopFontSettings.mode): Typography =
     desktopSfProTypography(mode)
 
-private enum class DesktopDestination(val id: String, val label: String) {
+internal enum class DesktopDestination(val id: String, val label: String) {
     LISTEN_NOW("listen-now", "Home"),
     NEW("new", "New"),
     EXPLORE("explore", "Explore"),
@@ -637,6 +638,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     var libraryShowAll by remember { mutableStateOf<HomeShelf?>(null) }
     /** The places the window has visited, oldest first. */
     val navHistory = remember { mutableStateListOf<DesktopNavEntry>() }
+    val navForward = remember { mutableStateListOf<DesktopNavEntry>() }
     /** A restored destination does not count as a new visit. */
     val navRestoring = remember { arrayOfNulls<List<Any?>>(1) }
     /** Opens a song's menu at the pointer; set by the pages' menu host once it is in place. */
@@ -1557,7 +1559,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             (current.type != BrowseType.PLAYLIST || openedCollectionPinScope == currentPinScope(browseId)) &&
             (!browseId.startsWith(SPOTIFY_PAGE_PREFIX) || openedSpotifySession === spotifySession)
         ) {
-            showCollection(current)
+            showCollection(current, sidebarPin)
             return
         }
         showCollection(
@@ -2436,8 +2438,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    fun openPlaylist(playlist: DesktopPlaylist) {
-        showCollection(playlist.toCollection())
+    fun openPlaylist(playlist: DesktopPlaylist, sidebarPin: DesktopPlaylistPin? = null) {
+        showCollection(playlist.toCollection(), sidebarPin)
     }
 
     fun addToSelectedPlaylists(destinations: List<DesktopPlaylistDestination>) {
@@ -3228,7 +3230,11 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     }
 
     fun runPageSearch(refresh: Boolean) {
-        val typedHit = searchTypeahead.takeUnless { refresh }?.firstNotNullOfOrNull { row ->
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
+        if (searchSession.bindAccount(searchAccount)) {
+            searchTypeahead = emptyList()
+        }
+        val typedHit = searchTypeahead.takeUnless { refresh || searchFilter.requiresAuth }?.firstNotNullOfOrNull { row ->
             when (row) {
                 is SearchResult.TopTrack -> row.song
                 is SearchResult.Track -> row.song
@@ -3249,12 +3255,14 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         if (!refresh) searchScrollReset++
         searchJob = scope.launch {
             try {
+                if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@launch
                 val result = DesktopMusicSources.search(request.query, request.filter)
                 currentCoroutineContext().ensureActive()
+                if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@launch
                 result.fold(
                     onSuccess = { rows ->
                         if (searchSession.complete(request, rows)) {
-                            if (!refresh && typedHit == null) rows.firstNotNullOfOrNull { row ->
+                            if (!refresh && !request.filter.requiresAuth && typedHit == null) rows.firstNotNullOfOrNull { row ->
                                 when (row) {
                                     is SearchResult.TopTrack -> row.song
                                     is SearchResult.Track -> row.song
@@ -3268,23 +3276,37 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                searchSession.fail(request, failure.message ?: "Search failed")
+                if (searchAccount == DesktopYouTubeAuth.sessionGeneration) {
+                    searchSession.fail(request, failure.message ?: "Search failed")
+                }
             }
         }
     }
 
+    val searchSessionAccount by DesktopYouTubeAuth.sessionGenerations.collectAsState()
+    LaunchedEffect(searchSessionAccount) {
+        if (searchSession.bindAccount(searchSessionAccount)) {
+            searchJob?.cancel()
+            searchSuggestions = emptyList()
+            searchTypeahead = emptyList()
+            if (overlays.quickSearch) quickSearchState.retry()
+        }
+    }
+
     /** The typeahead, one request behind the keystrokes rather than one per. */
-    LaunchedEffect(query, searchTyping, searchRequestGeneration) {
-        if (!searchTyping || query.isBlank()) {
+    LaunchedEffect(query, searchTyping, searchRequestGeneration, searchFilter, searchSessionAccount) {
+        if (!searchTyping || query.isBlank() || searchFilter.requiresAuth) {
             searchSuggestions = emptyList()
             return@LaunchedEffect
         }
         val requestedQuery = query
         val requestedGeneration = searchRequestGeneration
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
         delay(SUGGESTION_DEBOUNCE_MS)
         if (!searchTyping || query != requestedQuery) return@LaunchedEffect
         val response = DesktopSearchClient.searchSuggestions(requestedQuery)
         currentCoroutineContext().ensureActive()
+        if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@LaunchedEffect
         response
             .onSuccess { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchSuggestions = it }
             .onFailure { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchSuggestions = emptyList() }
@@ -3292,17 +3314,19 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
 
     // Its own pass, on its own delay: a search costs far more than a completion, so it waits for a
     // longer pause in the typing rather than riding the same one.
-    LaunchedEffect(query, searchTyping, searchRequestGeneration) {
-        if (!searchTyping || query.isBlank()) {
+    LaunchedEffect(query, searchTyping, searchRequestGeneration, searchFilter, searchSessionAccount) {
+        if (!searchTyping || query.isBlank() || searchFilter.requiresAuth) {
             searchTypeahead = emptyList()
             return@LaunchedEffect
         }
         val requestedQuery = query
         val requestedGeneration = searchRequestGeneration
+        val searchAccount = DesktopYouTubeAuth.sessionGeneration
         delay(TYPEAHEAD_MEDIA_DEBOUNCE_MS)
         if (!searchTyping || query != requestedQuery) return@LaunchedEffect
         val response = DesktopSearchClient.searchTypeahead(requestedQuery)
         currentCoroutineContext().ensureActive()
+        if (searchAccount != DesktopYouTubeAuth.sessionGeneration) return@LaunchedEffect
         response
             .onSuccess { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchTypeahead = it.take(TYPEAHEAD_MEDIA_LIMIT) }
             .onFailure { if (searchTyping && query == requestedQuery && searchRequestGeneration == requestedGeneration) searchTypeahead = emptyList() }
@@ -3359,6 +3383,16 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             }
         }
         if (!keepOpen) dismissQuickSearch()
+    }
+
+    fun openQuickSearchSongMenu(result: SearchResult) {
+        if (!overlays.quickSearch || !quickSearchState.canPlay(result)) return
+        val song = when (result) {
+            is SearchResult.Track -> result.song
+            is SearchResult.TopTrack -> result.song
+            is SearchResult.Browse -> return
+        }
+        openMenu(song)
     }
 
     fun openQuickSearchInFullSearch(term: String) {
@@ -3504,7 +3538,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
             browseId == LOCAL_DOWNLOADS_ID -> selectDestination(DesktopDestination.DOWNLOADS)
             browseId == LOCAL_MUSIC_ID -> selectDestination(DesktopDestination.LOCAL_MUSIC)
             browseId.startsWith(LOCAL_PLAYLIST_PREFIX) ->
-                playlists.firstOrNull { it.id == browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) }?.let(::openPlaylist)
+                playlists.firstOrNull { it.id == browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) }?.let { openPlaylist(it) }
             else -> openShelfItem(item)
         }
     }
@@ -4277,6 +4311,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 navRestoring[0] = null
                 when (desktopHistoryTransition(before.key == now.key, restoring, before.settings, now.settings)) {
                     DesktopHistoryTransition.RECORD -> {
+                        navForward.clear()
                         navHistory.add(before)
                         if (navHistory.size > NAV_HISTORY_LIMIT) navHistory.removeAt(0)
                     }
@@ -4289,22 +4324,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
     }
 
-    /** Back to the parent Settings page, or the previous ordinary window destination. */
-    fun goBack() {
-        val parent = settingsParentForBack(overlays.settingsPage, settingsParents)
-        if (parent != null) {
-            Snapshot.withMutableSnapshot {
-                settingsParents.removeLast()
-                overlays.settingsPage = parent
-            }
-            return
-        }
-        val entryIndex = desktopBackIndex(navHistory, here().key) { it.key }
-        if (entryIndex < 0) return
-        val entry = navHistory[entryIndex]
+    fun restoreNavigation(entry: DesktopNavEntry, changeHistory: () -> Unit) {
         navRestoring[0] = entry.key
         Snapshot.withMutableSnapshot {
-            navHistory.subList(entryIndex, navHistory.size).clear()
+            changeHistory()
             destination = entry.destination
             overlays.replay = entry.replay
             settingsParents.clear()
@@ -4344,6 +4367,34 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 }
             }
         }
+    }
+
+    /** Back to the parent Settings page, or the previous ordinary window destination. */
+    fun goBack() {
+        val parent = settingsParentForBack(overlays.settingsPage, settingsParents)
+        if (parent != null) {
+            Snapshot.withMutableSnapshot {
+                settingsParents.removeLast()
+                overlays.settingsPage = parent
+            }
+            return
+        }
+        val entryIndex = desktopBackIndex(navHistory, here().key) { it.key }
+        if (entryIndex < 0) return
+        val entry = navHistory[entryIndex]
+        restoreNavigation(entry) {
+            navForward.add(here())
+            navHistory.subList(entryIndex, navHistory.size).clear()
+        }
+    }
+
+    fun goForward(): Boolean {
+        val entry = navForward.lastOrNull() ?: return false
+        restoreNavigation(entry) {
+            navHistory.add(here())
+            navForward.removeLast()
+        }
+        return true
     }
 
     fun changeLibraryDrillDown(next: DesktopLibraryDrillDown?) {
@@ -4932,6 +4983,517 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         onDispose { if (pipHost.session === session) pipHost.session = null }
     }
 
+    // Keep overlay captures out of the shell lambdas. Together they can exceed the JVM's
+    // method parameter limit as Compose adds the page and player state.
+    val renderOverlays: @Composable () -> Unit = {
+        DesktopPlayerSheet(
+            onOpenPip = ::openPip,
+            dragToDismiss = !videoBetaEnabled || selectedSong?.isVideo != true,
+            visible = overlays.nowPlaying && selectedSong != null,
+            onDismiss = {
+                DesktopWindowMode.exit()
+                overlays.nowPlaying = false
+            },
+        ) { windowWidth, windowHeight ->
+            val current = selectedSong ?: return@DesktopPlayerSheet
+            val playerSong = playerSongWithLinks(current)
+            NowPlayingScreen(
+                song = playerSong,
+                isPlaying = playback.isPlaying,
+                isLoading = playback.isLoading,
+                position = playerPosition,
+                durationMs = playback.durationMs,
+                audioVersionSwitching = mediaVersionSwitching,
+                qualityUpgraded = false,
+                queue = liveQueue.songs,
+                queueIndex = liveQueue.index,
+                hasPrevious = liveQueue.hasPrevious,
+                hasNext = liveQueue.hasNext,
+                repeatMode = when (repeatMode) {
+                    DesktopRepeatMode.OFF -> RepeatModes.OFF
+                    DesktopRepeatMode.ONE -> RepeatModes.ONE
+                    DesktopRepeatMode.ALL -> RepeatModes.ALL
+                },
+                shuffleEnabled = shuffle,
+                autoplayEnabled = DesktopAutoplay.enabled(partyState, autoplay),
+                signedIn = youtubeSignedIn,
+                accountName = activeAccount?.name?.takeIf(String::isNotBlank),
+                likeStatus = when (current.videoId) {
+                    in likedIds -> LikeStatus.LIKE
+                    in dislikedIds -> LikeStatus.DISLIKE
+                    else -> LikeStatus.INDIFFERENT
+                },
+                onToggleLike = { toggleLike(current) },
+                onPlayPause = ::togglePlayPauseFromUser,
+                onNext = ::playNext,
+                onPrevious = ::playPrevious,
+                onBlockedControl = {
+                    DesktopPlayerHost.showMessage("Only the party host can change playback")
+                },
+                onSeek = ::seekPlayer,
+                onSeekFraction = { fraction ->
+                    val duration = playbackEngine.state.value.durationMs
+                    if (duration > 0) seekPlayer((fraction * duration).toLong())
+                },
+                onToggleShuffle = { setShuffle(!shuffle) },
+                // The phone's order: off, all, one.
+                onCycleRepeat = {
+                    repeatMode = when (repeatMode) {
+                        DesktopRepeatMode.OFF -> DesktopRepeatMode.ALL
+                        DesktopRepeatMode.ALL -> DesktopRepeatMode.ONE
+                        DesktopRepeatMode.ONE -> DesktopRepeatMode.OFF
+                    }
+                    persistence.saveString("repeat_mode", repeatMode.name)
+                },
+                onToggleAutoplay = {
+                    setAutoplay(!DesktopAutoplay.enabled(DesktopListenTogether.state.value, autoplay))
+                },
+                onJumpTo = ::playQueueIndex,
+                onReplayQueueHistory = ::replayQueueHistory,
+                onRemoveFromQueue = ::removeFromQueue,
+                onMoveInQueue = ::moveInQueue,
+                onClearQueue = ::clearQueue,
+                onOpenMenu = { playerMenuOpen = true },
+                onOpenAlbum = { id ->
+                    overlays.nowPlaying = false
+                    openAlbum(id)
+                },
+                // The lead credit carries the track's own channel
+                // id and opens straight away; anyone else on the
+                // line has no id, so the page is found from the
+                // name — and only when the answer is that name
+                // exactly, so a fragment like "2115" opens nothing
+                // rather than White 2115.
+                onOpenArtist = { id, name ->
+                    // Close immediately on a tap, even if this credit needs a
+                    // network lookup. The full-window sheet is not OS fullscreen.
+                    // The separate Now Playing Details panel remains unchanged.
+                    dismissExpandedPlayerForNavigation()
+                    if (id != null) {
+                        openArtist(id, name)
+                    } else {
+                        scope.launch {
+                            YtMusicRepository.findArtistPageId(name).getOrNull()
+                                ?.let { found -> openArtist(found, name) }
+                        }
+                    }
+                },
+                onOpenPlaybackSource = {
+                    val id = playerSong.playbackSourceId
+                    overlays.nowPlaying = false
+                    if (playerSong.playbackSourceType == PlaybackSourceType.BROWSE && id != null) {
+                        openAlbum(id)
+                    }
+                },
+                onListenTogether = {
+                    overlays.nowPlaying = false
+                    overlays.listenTogether = true
+                },
+                lyrics = sharedLyrics,
+                lyricsSource = sharedLyricsSource,
+                lyricsProviderStates = providerStates,
+                onSelectLyricsProvider = { source -> selectedSong?.let { lyricsOnly = it.videoId to source.label } },
+                lyricsUnavailable = sharedLyricsUnavailable,
+                lyricsOffsetOpen = false,
+                onDismissLyricsOffset = {},
+                windowWidth = windowWidth,
+                windowHeight = windowHeight,
+                desktopTrackActions = quickAddControls(current, expanded = true),
+            )
+            if (playerMenuOpen) {
+                // Where the player's "…" sits: the right column's credits row, at
+                // the right edge of the centred two-column layout.
+                val columnEdge = if (videoBetaEnabled && current.isVideo && windowWidth >= 560.dp && windowHeight >= 420.dp) {
+                    val sidebarWidth = com.music.bitchord.ui.player.desktopVideoSidebarWidth(windowWidth - 56.dp)
+                    windowWidth / 2 - sidebarWidth - 28.dp - 24.dp - 18.dp
+                } else minOf(windowWidth, 1100.dp) / 2 - 47.dp
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .offset(x = columnEdge)
+                        .size(34.dp),
+                ) {
+                    playerTrackMenu(current, onDismiss = { playerMenuOpen = false })
+                }
+            }
+            val message by DesktopPlayerHost.messages.collectAsState()
+            LaunchedEffect(message) {
+                if (message != null) {
+                    delay(2_500)
+                    DesktopPlayerHost.messages.value = null
+                }
+            }
+            message?.let { text ->
+                Text(
+                    text = text,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+            }
+        }
+        val undo = quickAddReceipt
+        val quickMessage = quickAddMessage
+        LaunchedEffect(quickMessage) {
+            if (quickMessage != null) {
+                delay(4_000L)
+                quickAddMessage = null
+            }
+        }
+        LaunchedEffect(undo) {
+            if (undo != null) {
+                delay(7_000L)
+                if (quickAddReceipt === undo) quickAddReceipt = null
+            }
+        }
+        if (undo != null || quickMessage != null) {
+            Box(
+                Modifier.fillMaxSize().padding(bottom = if (overlays.nowPlaying) 36.dp else 82.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(16.dp)).background(DesktopCardFill)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(quickMessage ?: "Added to ${undo?.target?.title}", color = DesktopForeground)
+                    if (quickMessage == null && undo != null) {
+                        if (undo.entryId != null) {
+                            TextButton(onClick = { undoQuickAdd(undo) }) { Text("Undo") }
+                        } else {
+                            Text(" · Undo unavailable for this entry", color = DesktopSecondary)
+                        }
+                    }
+                }
+            }
+        }
+        if (quickAddPickerOpen) {
+            DesktopQuickAddPicker(
+                options = quickAddOptions,
+                selected = quickAddTarget,
+                error = quickAddPickerError,
+                onPick = ::pickQuickAddOption,
+                onDismiss = ::closeQuickAddPicker,
+            )
+        }
+        if (overlays.accounts) {
+            DesktopAccountSelector(
+                accounts = accounts,
+                activeAccountId = activeAccountId,
+                activeProfileId = activeProfileId,
+                busy = signInBusy != null,
+                onSelect = { account, profile ->
+                    DesktopAccounts.select(account.accountId, profile.profileId)
+                    activeAccountId = account.accountId
+                    activeProfileId = profile.profileId
+                },
+                onAddAccount = { overlays.accounts = false; overlays.signIn = true },
+                onRemoveAccount = { account ->
+                    scope.launch {
+                        accounts = withContext(Dispatchers.IO) {
+                            DesktopAccounts.remove(account.accountId)
+                            DesktopAccounts.accounts()
+                        }
+                        activeAccountId = DesktopAccounts.activeAccountId()
+                        activeProfileId = DesktopAccounts.activeProfileId()
+                    }
+                },
+                onDismiss = { overlays.accounts = false },
+            )
+        }
+
+        if (overlays.signIn) {
+            DesktopSignInDialog(
+                busy = signInBusy,
+                error = signInError,
+                interactiveBrowser = interactiveSignInBrowser,
+                webSignInAvailable = DesktopWebSignIn.available,
+                onWebSignIn = {
+                    browserSignInJob?.cancel()
+                    browserSignInJob = scope.launch {
+                        signInError = null
+                        signInBusy = "In-app YouTube Music"
+                        try {
+                            val cookie = DesktopWebSignIn.captureYouTube()
+                            // Use the same verified account/session code as the existing
+                            // Chrome/Edge path (including multi-profile selection).
+                            signIn(cookie, "In-app YouTube Music")
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            signInError = failure.message ?: "Could not complete in-app sign-in."
+                        } finally {
+                            signInBusy = null
+                            browserSignInJob = null
+                        }
+                    }
+                },
+                onBrowserSignIn = { browser ->
+                    browserSignInJob?.cancel()
+                    browserSignInJob = scope.launch {
+                        signInError = null
+                        signInBusy = browser.label
+                        try {
+                            val cookie = DesktopBrowserSignIn.capture(browser)
+                            signIn(cookie, browser.label)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            signInError = failure.message ?: "Could not complete browser sign-in."
+                        } finally {
+                            signInBusy = null
+                            browserSignInJob = null
+                        }
+                    }
+                },
+                onImport = { profile ->
+                    scope.launch {
+                        when (val found = withContext(Dispatchers.IO) { DesktopBrowserCookies.read(profile) }) {
+                            is DesktopBrowserCookies.Result.Session ->
+                signIn(found.cookie, profile.label, profile.database.toString())
+                            DesktopBrowserCookies.Result.SignedOut ->
+                                signInError = "${profile.label} is not signed in."
+                            is DesktopBrowserCookies.Result.Unavailable ->
+                                signInError = "${profile.label}: ${found.reason}."
+                        }
+                    }
+                },
+                onPaste = { pasted ->
+                    scope.launch {
+                        if (!DesktopBrowserCookies.hasSigningSecret(pasted)) {
+                            signInError = "That cookie has no signing secret in it — copy the whole header."
+                        } else {
+                            signIn(pasted, "the cookie you pasted")
+                        }
+                    }
+                },
+                onDismiss = {
+                    browserSignInJob?.cancel()
+                    overlays.signIn = false
+                    signInError = null
+                },
+            )
+        }
+        if (overlays.spotifyImport) {
+            DesktopSpotifyImportDialog(
+                onImport = ::importSpotifyPlaylist,
+                onDismiss = { overlays.spotifyImport = false },
+            )
+        }
+        albumCardMenu?.let { album ->
+            DesktopAlbumPlaylistMenu(
+                onAdd = { album.browseId?.let { openRemoteAlbumPlaylistPicker(it, album.title) } },
+                onDismiss = { albumCardMenu = null },
+            )
+        }
+        if (overlays.playlistDialog || playlistTarget != null) {
+            DesktopPlaylistDialog(
+                target = playlistTarget,
+                accountPlaylists = accountPlaylists.takeIf {
+                    loadedAccountId == activeAccountId && loadedProfileId == activeProfileId
+                }.orEmpty(),
+                localPlaylists = playlists,
+                signedIn = youtubeSignedIn,
+                canUseAccount = playlistTarget?.let {
+                    playlistPickerAccountIsCurrent(playlistPickerSession) && it.accountVideoIds.isNotEmpty()
+                } ?: true,
+                busy = playlistBusy,
+                error = playlistError,
+                completed = playlistAddedDestinations,
+                onPick = ::addToSelectedPlaylists,
+                onCreate = ::createPlaylist,
+                onDismiss = ::closePlaylistDialogs,
+            )
+        }
+        playlistEdit?.let { edit ->
+            when (edit.action) {
+                PlaylistEditAction.RENAME -> DesktopRenamePlaylistDialog(
+                    current = edit.listing.title,
+                    busy = playlistEditBusy,
+                    error = playlistEditError,
+                    onRename = { savePlaylistEdit(title = it) },
+                    onDismiss = ::closePlaylistEdit,
+                )
+                PlaylistEditAction.DELETE -> DesktopDeletePlaylistDialog(
+                    title = edit.listing.title,
+                    local = playlists.any { it.id == edit.listing.browseId },
+                    busy = playlistEditBusy,
+                    error = playlistEditError,
+                    onDelete = { savePlaylistEdit() },
+                    onDismiss = ::closePlaylistEdit,
+                )
+                PlaylistEditAction.REMOVE -> DesktopRemovePlaylistOccurrenceDialog(
+                    title = edit.listing.title,
+                    song = edit.index?.let(edit.listing.songs::getOrNull),
+                    busy = playlistEditBusy,
+                    error = playlistEditError,
+                    onRemove = { savePlaylistEdit() },
+                    onDismiss = ::closePlaylistEdit,
+                )
+                PlaylistEditAction.REORDER -> Unit
+            }
+        }
+        val likedPreview = likedDownloadPreview
+        val likedBudget = likedDownloadPreviewBudget
+        if (likedPreview != null && likedBudget != null && likedAccount != null) {
+            DesktopLikedDownloadConfirm(
+                estimate = likedPreview,
+                budget = likedBudget,
+                onDismiss = { likedDownloadPreview = null },
+                onConfirm = {
+                    likedDownloadPreview = null
+                    if (activeLikedDownloadOwner() == likedAccount) {
+                        likedDownloadSettings.setLikedDownloadOwner(likedAccount)
+                        likedDownloadOwner = likedAccount
+                    }
+                },
+            )
+        }
+        if (overlays.downloadManager) {
+            DesktopDownloadManagerDialog(onDismiss = { overlays.downloadManager = false })
+        }
+        if (overlays.lastfmLogin) {
+            DesktopLastfmLoginDialog(onDismiss = { overlays.lastfmLogin = false })
+        }
+        if (overlays.listenBrainzToken) {
+            DesktopListenBrainzTokenDialog(onDismiss = { overlays.listenBrainzToken = false })
+        }
+        if (overlays.discordToken) {
+            DesktopDiscordTokenDialog(onDismiss = { overlays.discordToken = false })
+        }
+        if (overlays.listenTogether) {
+            DesktopListenTogetherDialog(
+                autoplayEnabled = autoplay,
+                onDismiss = { overlays.listenTogether = false },
+            )
+        }
+        if (overlays.audioOutput) {
+            DesktopAudioOutputDialog(onDismiss = { overlays.audioOutput = false })
+        }
+        if (overlays.pipeline) {
+            DesktopAudioPipelineDialog(
+                format = playback.streamFormat,
+                sourceName = playback.streamSourceId?.let { id ->
+                    sourceConfigs.firstOrNull { it.id == id }?.displayName
+                },
+                pipeline = playbackEngine.pipeline(),
+                onDismiss = { overlays.pipeline = false },
+            )
+        }
+        if (overlays.shortcuts) {
+            DesktopKeyboardShortcutsModal(onDismiss = { overlays.shortcuts = false })
+        }
+        if (overlays.quickSearch) {
+            DesktopQuickSearch(
+                controller = quickSearchState,
+                focusRequester = quickSearchFocusRequester,
+                onSelect = { selectQuickSearchResult(it, keepOpen = false) },
+                onSongMenu = ::openQuickSearchSongMenu,
+                onSearchAll = ::openQuickSearchInFullSearch,
+                onDismiss = ::dismissQuickSearch,
+            )
+        }
+        if (showFirstLaunchWelcome) {
+            DesktopWelcomeScreen(
+                // Preserve existing sign-ins on an upgrade or a second portable copy.
+                youtubeConnected = accounts.isNotEmpty(),
+                spotifyConnected = spotifyCanvasCookie.isNotBlank(),
+                busy = welcomeBusy,
+                error = welcomeError,
+                onYouTube = {
+                    if (welcomeBusy == null) {
+                        welcomeBusy = "youtube"
+                        welcomeError = null
+                        scope.launch {
+                            try {
+                                // Reuse the account verification and session storage
+                                // from the existing Settings sign-in path.
+                                val browser = interactiveSignInBrowser
+                                val cookie = if (browser != null) {
+                                    DesktopBrowserSignIn.capture(browser)
+                                } else {
+                                    DesktopWebSignIn.captureYouTube()
+                                }
+                                signIn(cookie, browser?.label ?: "YouTube Music")
+                                if (signInError != null || accounts.isEmpty()) {
+                                    welcomeError = signInError ?: "Could not connect YouTube Music."
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                welcomeError = "YouTube Music sign-in was cancelled. You can retry."
+                            } catch (failure: Exception) {
+                                welcomeError = failure.message ?: "Could not connect YouTube Music."
+                            } finally {
+                                welcomeBusy = null
+                            }
+                        }
+                    }
+                },
+                onSpotify = {
+                    if (welcomeBusy == null) {
+                        welcomeBusy = "spotify"
+                        welcomeError = null
+                        scope.launch {
+                            try {
+                                // Same embedded-browser sign-in already used for
+                                // Spotify under Settings > Account & Integration.
+                                val cookie = DesktopWebSignIn.captureSpotify()
+                                check(cookie.isNotBlank()) { "Spotify did not return a session." }
+                                DesktopSpotifyToken.setCookie(cookie)
+                                DesktopSpotifyLibraryAuth.invalidate()
+                                spotifySession = DesktopSpotifyToken.session()
+                                spotifyReloads++
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                welcomeError = "Spotify sign-in was cancelled. You can retry."
+                            } catch (failure: Exception) {
+                                welcomeError = failure.message ?: "Could not connect Spotify."
+                            } finally {
+                                welcomeBusy = null
+                            }
+                        }
+                    }
+                },
+                onFinish = {
+                    if (welcomeBusy == null) {
+                        try {
+                            DesktopWelcomeOnboarding.complete(welcomeLaunch)
+                            showFirstLaunchWelcome = false
+                            welcomeError = null
+                        } catch (failure: Exception) {
+                            welcomeError = "Could not save welcome status. Please retry."
+                        }
+                    }
+                },
+            )
+        }
+        // The update dialog is a scene-level DesktopDialogPanel
+        // (unlike the previous native AlertDialog), so it must be
+        // composed LAST in the DesktopFrame overlay. Composing it
+        // before DesktopFrame lets the page receive the pointer
+        // events and makes View update appear unresponsive.
+            updater?.let { service ->
+                DesktopUpdateDialog(service) {
+                    val partyAtExit = DesktopListenTogether.state.value.inParty
+                    val savedQueue = liveQueue.copy(songs = liveQueue.songs.toList())
+                    val savedHistory = history.toList()
+                    desktopUpdateShutdown.finish {
+                        persistence.saveHistory(savedHistory)
+                        desktopCheckpointPlayback(persistence, savedQueue, playbackEngine.state.value,
+                            partyAtExit, saveQueue = true, flush = true, onExit = true)
+                        persistence.preferences.flush()
+                        DesktopMusicVideo.stop()
+                        playbackEngine.shutdown() // Existing bounded 2-second audio-thread join.
+                        DesktopWindowsMedia.stop()
+                    }
+                    exitProcess(0)
+                }
+            }
+    }
+
     MaterialTheme(
         colorScheme = desktopColorScheme(),
         typography = desktopTypography(DesktopFontSettings.mode),
@@ -4961,7 +5523,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 hasFloatingPlayer = !oldTopPlayerEnabled,
                 homePanelOverlay = homePanelOverlaysFeed,
                 menuPortal = menuPortal,
-                onMenuClosed = { runCatching { shortcutRootFocusRequester.requestFocus() } },
+                onMenuClosed = {
+                    val focus = if (overlays.quickSearch) quickSearchFocusRequester else shortcutRootFocusRequester
+                    runCatching { focus.requestFocus() }
+                },
                 // Only Replay dresses itself; everywhere else the chrome sits on the plain surface.
                 backdrop = { transparentBase ->
                     Box(Modifier.fillMaxSize().then(
@@ -4995,6 +5560,13 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             shift = event.isShiftPressed,
                             pressed = pressed,
                         )
+
+                        if (menuPortal.entry.value != null) {
+                            // The in-window menu owns keys while open, just as the old focusable
+                            // Popup did. Keep dispatcher release bookkeeping in sync.
+                            if (!pressed) shortcutDispatcher.release(shortcutKey.keyCode)
+                            return@onPreviewKeyEvent false
+                        }
 
                         // Quick Search owns navigation and play/dismiss keys, while ordinary
                         // editing goes to its field. Its pending releases are drained even after a
@@ -5032,6 +5604,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                         }
                                     }
                                 }
+                                DesktopQuickSearchKeyAction.OPEN_SONG_MENU ->
+                                    quickSearchState.selected()?.let(::openQuickSearchSongMenu)
                                 DesktopQuickSearchKeyAction.DISMISS -> dismissQuickSearch()
                                 DesktopQuickSearchKeyAction.FOCUS_QUERY -> runCatching { quickSearchFocusRequester.requestFocus() }
                                 else -> Unit
@@ -5042,13 +5616,6 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             // The opening Ctrl+K was captured by the normal dispatcher.
                             return@onPreviewKeyEvent !pressed && shortcutDispatcher.release(shortcutKey.keyCode)
                         }
-                        if (menuPortal.entry.value != null) {
-                            // The in-window menu owns keys while open, just as the old focusable
-                            // Popup did. Keep dispatcher release bookkeeping in sync.
-                            if (!pressed) shortcutDispatcher.release(shortcutKey.keyCode)
-                            return@onPreviewKeyEvent false
-                        }
-
                         // Release bookkeeping before looking at the current focus/modal state.
                         // Focus can move between key-down and key-up (Ctrl+K is the obvious case).
                         if (!pressed) {
@@ -5070,6 +5637,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                     true
                                 }
                                 Key.DirectionLeft -> event.isAltPressed && goBackFromSidebar()
+                                Key.DirectionRight -> event.isAltPressed && !shortcutBlockedByModal && goForward()
                                 // One layer at a time, innermost first. A text editor is a layer too:
                                 // Escape leaves it without navigating away, then keyboard shortcuts
                                 // immediately belong to the app again.
@@ -5179,7 +5747,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             dismissDrawer()
                             val local = playlists.firstOrNull { it.id == pin.browseId }
                             if (local != null) {
-                                openPlaylist(local)
+                                openPlaylist(local, pin)
                             } else {
                                 openCollection(
                                     pin.browseId,
@@ -5193,8 +5761,9 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             playlistPins.move(pin, delta, playlistPinScope, spotifyPinScope)
                         },
                         localPlaylists = playlists,
-                        openedCollectionId = openedCollection?.browseId
-                            ?.takeIf { openedCollectionPinScope == currentPinScope(it) },
+                        openedPin = openedSidebarPin?.takeIf {
+                            openedCollection?.browseId?.removePrefix("VL") == it.identity.first
+                        }?.copy(scope = openedCollectionPinScope),
                         accountName = activeAccount?.name?.takeIf(String::isNotBlank) ?: "Sign in",
                         accountAvatar = activeAccount?.avatar
                             ?: activeAccount?.profiles?.firstOrNull()?.avatar,
@@ -5410,513 +5979,7 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                         }
                     }
                 },
-                overlay = {
-                    DesktopPlayerSheet(
-                        onOpenPip = ::openPip,
-                        dragToDismiss = !videoBetaEnabled || selectedSong?.isVideo != true,
-                        visible = overlays.nowPlaying && selectedSong != null,
-                        onDismiss = {
-                            DesktopWindowMode.exit()
-                            overlays.nowPlaying = false
-                        },
-                    ) { windowWidth, windowHeight ->
-                        val current = selectedSong ?: return@DesktopPlayerSheet
-                        val playerSong = playerSongWithLinks(current)
-                        NowPlayingScreen(
-                            song = playerSong,
-                            isPlaying = playback.isPlaying,
-                            isLoading = playback.isLoading,
-                            position = playerPosition,
-                            durationMs = playback.durationMs,
-                            audioVersionSwitching = mediaVersionSwitching,
-                            qualityUpgraded = false,
-                            queue = liveQueue.songs,
-                            queueIndex = liveQueue.index,
-                            hasPrevious = liveQueue.hasPrevious,
-                            hasNext = liveQueue.hasNext,
-                            repeatMode = when (repeatMode) {
-                                DesktopRepeatMode.OFF -> RepeatModes.OFF
-                                DesktopRepeatMode.ONE -> RepeatModes.ONE
-                                DesktopRepeatMode.ALL -> RepeatModes.ALL
-                            },
-                            shuffleEnabled = shuffle,
-                            autoplayEnabled = DesktopAutoplay.enabled(partyState, autoplay),
-                            signedIn = youtubeSignedIn,
-                            accountName = activeAccount?.name?.takeIf(String::isNotBlank),
-                            likeStatus = when (current.videoId) {
-                                in likedIds -> LikeStatus.LIKE
-                                in dislikedIds -> LikeStatus.DISLIKE
-                                else -> LikeStatus.INDIFFERENT
-                            },
-                            onToggleLike = { toggleLike(current) },
-                            onPlayPause = ::togglePlayPauseFromUser,
-                            onNext = ::playNext,
-                            onPrevious = ::playPrevious,
-                            onBlockedControl = {
-                                DesktopPlayerHost.showMessage("Only the party host can change playback")
-                            },
-                            onSeek = ::seekPlayer,
-                            onSeekFraction = { fraction ->
-                                val duration = playbackEngine.state.value.durationMs
-                                if (duration > 0) seekPlayer((fraction * duration).toLong())
-                            },
-                            onToggleShuffle = { setShuffle(!shuffle) },
-                            // The phone's order: off, all, one.
-                            onCycleRepeat = {
-                                repeatMode = when (repeatMode) {
-                                    DesktopRepeatMode.OFF -> DesktopRepeatMode.ALL
-                                    DesktopRepeatMode.ALL -> DesktopRepeatMode.ONE
-                                    DesktopRepeatMode.ONE -> DesktopRepeatMode.OFF
-                                }
-                                persistence.saveString("repeat_mode", repeatMode.name)
-                            },
-                            onToggleAutoplay = {
-                                setAutoplay(!DesktopAutoplay.enabled(DesktopListenTogether.state.value, autoplay))
-                            },
-                            onJumpTo = ::playQueueIndex,
-                            onReplayQueueHistory = ::replayQueueHistory,
-                            onRemoveFromQueue = ::removeFromQueue,
-                            onMoveInQueue = ::moveInQueue,
-                            onClearQueue = ::clearQueue,
-                            onOpenMenu = { playerMenuOpen = true },
-                            onOpenAlbum = { id ->
-                                overlays.nowPlaying = false
-                                openAlbum(id)
-                            },
-                            // The lead credit carries the track's own channel
-                            // id and opens straight away; anyone else on the
-                            // line has no id, so the page is found from the
-                            // name — and only when the answer is that name
-                            // exactly, so a fragment like "2115" opens nothing
-                            // rather than White 2115.
-                            onOpenArtist = { id, name ->
-                                // Close immediately on a tap, even if this credit needs a
-                                // network lookup. The full-window sheet is not OS fullscreen.
-                                // The separate Now Playing Details panel remains unchanged.
-                                dismissExpandedPlayerForNavigation()
-                                if (id != null) {
-                                    openArtist(id, name)
-                                } else {
-                                    scope.launch {
-                                        YtMusicRepository.findArtistPageId(name).getOrNull()
-                                            ?.let { found -> openArtist(found, name) }
-                                    }
-                                }
-                            },
-                            onOpenPlaybackSource = {
-                                val id = playerSong.playbackSourceId
-                                overlays.nowPlaying = false
-                                if (playerSong.playbackSourceType == PlaybackSourceType.BROWSE && id != null) {
-                                    openAlbum(id)
-                                }
-                            },
-                            onListenTogether = {
-                                overlays.nowPlaying = false
-                                overlays.listenTogether = true
-                            },
-                            lyrics = sharedLyrics,
-                            lyricsSource = sharedLyricsSource,
-                            lyricsProviderStates = providerStates,
-                            onSelectLyricsProvider = { source -> selectedSong?.let { lyricsOnly = it.videoId to source.label } },
-                            lyricsUnavailable = sharedLyricsUnavailable,
-                            lyricsOffsetOpen = false,
-                            onDismissLyricsOffset = {},
-                            windowWidth = windowWidth,
-                            windowHeight = windowHeight,
-                            desktopTrackActions = quickAddControls(current, expanded = true),
-                        )
-                        if (playerMenuOpen) {
-                            // Where the player's "…" sits: the right column's credits row, at
-                            // the right edge of the centred two-column layout.
-                            val columnEdge = if (videoBetaEnabled && current.isVideo && windowWidth >= 560.dp && windowHeight >= 420.dp) {
-                                val sidebarWidth = com.music.bitchord.ui.player.desktopVideoSidebarWidth(windowWidth - 56.dp)
-                                windowWidth / 2 - sidebarWidth - 28.dp - 24.dp - 18.dp
-                            } else minOf(windowWidth, 1100.dp) / 2 - 47.dp
-                            Box(
-                                Modifier
-                                    .align(Alignment.Center)
-                                    .offset(x = columnEdge)
-                                    .size(34.dp),
-                            ) {
-                                playerTrackMenu(current, onDismiss = { playerMenuOpen = false })
-                            }
-                        }
-                        val message by DesktopPlayerHost.messages.collectAsState()
-                        LaunchedEffect(message) {
-                            if (message != null) {
-                                delay(2_500)
-                                DesktopPlayerHost.messages.value = null
-                            }
-                        }
-                        message?.let { text ->
-                            Text(
-                                text = text,
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 36.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
-                    val undo = quickAddReceipt
-                    val quickMessage = quickAddMessage
-                    LaunchedEffect(quickMessage) {
-                        if (quickMessage != null) {
-                            delay(4_000L)
-                            quickAddMessage = null
-                        }
-                    }
-                    LaunchedEffect(undo) {
-                        if (undo != null) {
-                            delay(7_000L)
-                            if (quickAddReceipt === undo) quickAddReceipt = null
-                        }
-                    }
-                    if (undo != null || quickMessage != null) {
-                        Box(
-                            Modifier.fillMaxSize().padding(bottom = if (overlays.nowPlaying) 36.dp else 82.dp),
-                            contentAlignment = Alignment.BottomCenter,
-                        ) {
-                            Row(
-                                Modifier.clip(RoundedCornerShape(16.dp)).background(DesktopCardFill)
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(quickMessage ?: "Added to ${undo?.target?.title}", color = DesktopForeground)
-                                if (quickMessage == null && undo != null) {
-                                    if (undo.entryId != null) {
-                                        TextButton(onClick = { undoQuickAdd(undo) }) { Text("Undo") }
-                                    } else {
-                                        Text(" · Undo unavailable for this entry", color = DesktopSecondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (quickAddPickerOpen) {
-                        DesktopQuickAddPicker(
-                            options = quickAddOptions,
-                            selected = quickAddTarget,
-                            error = quickAddPickerError,
-                            onPick = ::pickQuickAddOption,
-                            onDismiss = ::closeQuickAddPicker,
-                        )
-                    }
-                    if (overlays.accounts) {
-                        DesktopAccountSelector(
-                            accounts = accounts,
-                            activeAccountId = activeAccountId,
-                            activeProfileId = activeProfileId,
-                            busy = signInBusy != null,
-                            onSelect = { account, profile ->
-                                DesktopAccounts.select(account.accountId, profile.profileId)
-                                activeAccountId = account.accountId
-                                activeProfileId = profile.profileId
-                            },
-                            onAddAccount = { overlays.accounts = false; overlays.signIn = true },
-                            onRemoveAccount = { account ->
-                                scope.launch {
-                                    accounts = withContext(Dispatchers.IO) {
-                                        DesktopAccounts.remove(account.accountId)
-                                        DesktopAccounts.accounts()
-                                    }
-                                    activeAccountId = DesktopAccounts.activeAccountId()
-                                    activeProfileId = DesktopAccounts.activeProfileId()
-                                }
-                            },
-                            onDismiss = { overlays.accounts = false },
-                        )
-                    }
-
-                    if (overlays.signIn) {
-                        DesktopSignInDialog(
-                            busy = signInBusy,
-                            error = signInError,
-                            interactiveBrowser = interactiveSignInBrowser,
-                            webSignInAvailable = DesktopWebSignIn.available,
-                            onWebSignIn = {
-                                browserSignInJob?.cancel()
-                                browserSignInJob = scope.launch {
-                                    signInError = null
-                                    signInBusy = "In-app YouTube Music"
-                                    try {
-                                        val cookie = DesktopWebSignIn.captureYouTube()
-                                        // Use the same verified account/session code as the existing
-                                        // Chrome/Edge path (including multi-profile selection).
-                                        signIn(cookie, "In-app YouTube Music")
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        signInError = failure.message ?: "Could not complete in-app sign-in."
-                                    } finally {
-                                        signInBusy = null
-                                        browserSignInJob = null
-                                    }
-                                }
-                            },
-                            onBrowserSignIn = { browser ->
-                                browserSignInJob?.cancel()
-                                browserSignInJob = scope.launch {
-                                    signInError = null
-                                    signInBusy = browser.label
-                                    try {
-                                        val cookie = DesktopBrowserSignIn.capture(browser)
-                                        signIn(cookie, browser.label)
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        signInError = failure.message ?: "Could not complete browser sign-in."
-                                    } finally {
-                                        signInBusy = null
-                                        browserSignInJob = null
-                                    }
-                                }
-                            },
-                            onImport = { profile ->
-                                scope.launch {
-                                    when (val found = withContext(Dispatchers.IO) { DesktopBrowserCookies.read(profile) }) {
-                                        is DesktopBrowserCookies.Result.Session ->
-                            signIn(found.cookie, profile.label, profile.database.toString())
-                                        DesktopBrowserCookies.Result.SignedOut ->
-                                            signInError = "${profile.label} is not signed in."
-                                        is DesktopBrowserCookies.Result.Unavailable ->
-                                            signInError = "${profile.label}: ${found.reason}."
-                                    }
-                                }
-                            },
-                            onPaste = { pasted ->
-                                scope.launch {
-                                    if (!DesktopBrowserCookies.hasSigningSecret(pasted)) {
-                                        signInError = "That cookie has no signing secret in it — copy the whole header."
-                                    } else {
-                                        signIn(pasted, "the cookie you pasted")
-                                    }
-                                }
-                            },
-                            onDismiss = {
-                                browserSignInJob?.cancel()
-                                overlays.signIn = false
-                                signInError = null
-                            },
-                        )
-                    }
-                    if (overlays.spotifyImport) {
-                        DesktopSpotifyImportDialog(
-                            onImport = ::importSpotifyPlaylist,
-                            onDismiss = { overlays.spotifyImport = false },
-                        )
-                    }
-                    albumCardMenu?.let { album ->
-                        DesktopAlbumPlaylistMenu(
-                            onAdd = { album.browseId?.let { openRemoteAlbumPlaylistPicker(it, album.title) } },
-                            onDismiss = { albumCardMenu = null },
-                        )
-                    }
-                    if (overlays.playlistDialog || playlistTarget != null) {
-                        DesktopPlaylistDialog(
-                            target = playlistTarget,
-                            accountPlaylists = accountPlaylists.takeIf {
-                                loadedAccountId == activeAccountId && loadedProfileId == activeProfileId
-                            }.orEmpty(),
-                            localPlaylists = playlists,
-                            signedIn = youtubeSignedIn,
-                            canUseAccount = playlistTarget?.let {
-                                playlistPickerAccountIsCurrent(playlistPickerSession) && it.accountVideoIds.isNotEmpty()
-                            } ?: true,
-                            busy = playlistBusy,
-                            error = playlistError,
-                            completed = playlistAddedDestinations,
-                            onPick = ::addToSelectedPlaylists,
-                            onCreate = ::createPlaylist,
-                            onDismiss = ::closePlaylistDialogs,
-                        )
-                    }
-                    playlistEdit?.let { edit ->
-                        when (edit.action) {
-                            PlaylistEditAction.RENAME -> DesktopRenamePlaylistDialog(
-                                current = edit.listing.title,
-                                busy = playlistEditBusy,
-                                error = playlistEditError,
-                                onRename = { savePlaylistEdit(title = it) },
-                                onDismiss = ::closePlaylistEdit,
-                            )
-                            PlaylistEditAction.DELETE -> DesktopDeletePlaylistDialog(
-                                title = edit.listing.title,
-                                local = playlists.any { it.id == edit.listing.browseId },
-                                busy = playlistEditBusy,
-                                error = playlistEditError,
-                                onDelete = { savePlaylistEdit() },
-                                onDismiss = ::closePlaylistEdit,
-                            )
-                            PlaylistEditAction.REMOVE -> DesktopRemovePlaylistOccurrenceDialog(
-                                title = edit.listing.title,
-                                song = edit.index?.let(edit.listing.songs::getOrNull),
-                                busy = playlistEditBusy,
-                                error = playlistEditError,
-                                onRemove = { savePlaylistEdit() },
-                                onDismiss = ::closePlaylistEdit,
-                            )
-                            PlaylistEditAction.REORDER -> Unit
-                        }
-                    }
-                    val likedPreview = likedDownloadPreview
-                    val likedBudget = likedDownloadPreviewBudget
-                    if (likedPreview != null && likedBudget != null && likedAccount != null) {
-                        DesktopLikedDownloadConfirm(
-                            estimate = likedPreview,
-                            budget = likedBudget,
-                            onDismiss = { likedDownloadPreview = null },
-                            onConfirm = {
-                                likedDownloadPreview = null
-                                if (activeLikedDownloadOwner() == likedAccount) {
-                                    likedDownloadSettings.setLikedDownloadOwner(likedAccount)
-                                    likedDownloadOwner = likedAccount
-                                }
-                            },
-                        )
-                    }
-                    if (overlays.downloadManager) {
-                        DesktopDownloadManagerDialog(onDismiss = { overlays.downloadManager = false })
-                    }
-                    if (overlays.lastfmLogin) {
-                        DesktopLastfmLoginDialog(onDismiss = { overlays.lastfmLogin = false })
-                    }
-                    if (overlays.listenBrainzToken) {
-                        DesktopListenBrainzTokenDialog(onDismiss = { overlays.listenBrainzToken = false })
-                    }
-                    if (overlays.discordToken) {
-                        DesktopDiscordTokenDialog(onDismiss = { overlays.discordToken = false })
-                    }
-                    if (overlays.listenTogether) {
-                        DesktopListenTogetherDialog(
-                            autoplayEnabled = autoplay,
-                            onDismiss = { overlays.listenTogether = false },
-                        )
-                    }
-                    if (overlays.audioOutput) {
-                        DesktopAudioOutputDialog(onDismiss = { overlays.audioOutput = false })
-                    }
-                    if (overlays.pipeline) {
-                        DesktopAudioPipelineDialog(
-                            format = playback.streamFormat,
-                            sourceName = playback.streamSourceId?.let { id ->
-                                sourceConfigs.firstOrNull { it.id == id }?.displayName
-                            },
-                            pipeline = playbackEngine.pipeline(),
-                            onDismiss = { overlays.pipeline = false },
-                        )
-                    }
-                    if (overlays.shortcuts) {
-                        DesktopKeyboardShortcutsModal(onDismiss = { overlays.shortcuts = false })
-                    }
-                    if (overlays.quickSearch) {
-                        DesktopQuickSearch(
-                            controller = quickSearchState,
-                            focusRequester = quickSearchFocusRequester,
-                            onSelect = { selectQuickSearchResult(it, keepOpen = false) },
-                            onSearchAll = ::openQuickSearchInFullSearch,
-                            onDismiss = ::dismissQuickSearch,
-                        )
-                    }
-                    if (showFirstLaunchWelcome) {
-                        DesktopWelcomeScreen(
-                            // Preserve existing sign-ins on an upgrade or a second portable copy.
-                            youtubeConnected = accounts.isNotEmpty(),
-                            spotifyConnected = spotifyCanvasCookie.isNotBlank(),
-                            busy = welcomeBusy,
-                            error = welcomeError,
-                            onYouTube = {
-                                if (welcomeBusy == null) {
-                                    welcomeBusy = "youtube"
-                                    welcomeError = null
-                                    scope.launch {
-                                        try {
-                                            // Reuse the account verification and session storage
-                                            // from the existing Settings sign-in path.
-                                            val browser = interactiveSignInBrowser
-                                            val cookie = if (browser != null) {
-                                                DesktopBrowserSignIn.capture(browser)
-                                            } else {
-                                                DesktopWebSignIn.captureYouTube()
-                                            }
-                                            signIn(cookie, browser?.label ?: "YouTube Music")
-                                            if (signInError != null || accounts.isEmpty()) {
-                                                welcomeError = signInError ?: "Could not connect YouTube Music."
-                                            }
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            welcomeError = "YouTube Music sign-in was cancelled. You can retry."
-                                        } catch (failure: Exception) {
-                                            welcomeError = failure.message ?: "Could not connect YouTube Music."
-                                        } finally {
-                                            welcomeBusy = null
-                                        }
-                                    }
-                                }
-                            },
-                            onSpotify = {
-                                if (welcomeBusy == null) {
-                                    welcomeBusy = "spotify"
-                                    welcomeError = null
-                                    scope.launch {
-                                        try {
-                                            // Same embedded-browser sign-in already used for
-                                            // Spotify under Settings > Account & Integration.
-                                            val cookie = DesktopWebSignIn.captureSpotify()
-                                            check(cookie.isNotBlank()) { "Spotify did not return a session." }
-                                            DesktopSpotifyToken.setCookie(cookie)
-                                            DesktopSpotifyLibraryAuth.invalidate()
-                                            spotifySession = DesktopSpotifyToken.session()
-                                            spotifyReloads++
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            welcomeError = "Spotify sign-in was cancelled. You can retry."
-                                        } catch (failure: Exception) {
-                                            welcomeError = failure.message ?: "Could not connect Spotify."
-                                        } finally {
-                                            welcomeBusy = null
-                                        }
-                                    }
-                                }
-                            },
-                            onFinish = {
-                                if (welcomeBusy == null) {
-                                    try {
-                                        DesktopWelcomeOnboarding.complete(welcomeLaunch)
-                                        showFirstLaunchWelcome = false
-                                        welcomeError = null
-                                    } catch (failure: Exception) {
-                                        welcomeError = "Could not save welcome status. Please retry."
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    // The update dialog is a scene-level DesktopDialogPanel
-                    // (unlike the previous native AlertDialog), so it must be
-                    // composed LAST in the DesktopFrame overlay. Composing it
-                    // before DesktopFrame lets the page receive the pointer
-                    // events and makes View update appear unresponsive.
-                        updater?.let { service ->
-                            DesktopUpdateDialog(service) {
-                                val partyAtExit = DesktopListenTogether.state.value.inParty
-                                val savedQueue = liveQueue.copy(songs = liveQueue.songs.toList())
-                                val savedHistory = history.toList()
-                                desktopUpdateShutdown.finish {
-                                    persistence.saveHistory(savedHistory)
-                                    desktopCheckpointPlayback(persistence, savedQueue, playbackEngine.state.value,
-                                        partyAtExit, saveQueue = true, flush = true, onExit = true)
-                                    persistence.preferences.flush()
-                                    DesktopMusicVideo.stop()
-                                    playbackEngine.shutdown() // Existing bounded 2-second audio-thread join.
-                                    DesktopWindowsMedia.stop()
-                                }
-                                exitProcess(0)
-                            }
-                        }
-                },
+                overlay = renderOverlays,
             ) { contentPadding ->
                 // Desktop pages start at the same top edge as Library. Only preserve space for the
                 // floating player/navigation bar at the bottom in compact windows.
@@ -5961,7 +6024,6 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                                 DesktopSettingsPage.LYRICS_SETTINGS,
                                 DesktopSettingsPage.LIBRARY_SETTINGS,
                                 DesktopSettingsPage.DESKTOP_SETTINGS,
-                                DesktopSettingsPage.ABOUT_SETTINGS,
                                 -> DesktopSettingsScreen(
                                     updater = updater,
                                     category = DesktopSettingsCategory.forPage(settingsPage),
@@ -6473,13 +6535,17 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             query = query,
                             onQueryChange = ::editQuery,
                             filter = searchFilter,
+                            availableFilters = SearchFilter.entries,
                             // The playing row's indicator, as the phone passes it: the engine's
                             // live state, not the selection a track change publishes behind it.
                             currentSong = playback.song,
                             isPlaying = playback.isPlaying,
                             onFilterChange = {
-                                searchFilter = it
-                                if (query.isNotBlank()) search()
+                                if (searchFilter != it) {
+                                    searchFilter = it
+                                    searchTypeahead = emptyList()
+                                    if (query.isNotBlank()) search()
+                                }
                             },
                             results = when {
                                 searchLoading -> UiState.Loading
@@ -7168,7 +7234,7 @@ internal fun DesktopToolbarButton(
 }
 
 @Composable
-private fun DesktopSidebar(
+internal fun DesktopSidebar(
     collapsed: Boolean,
     onToggleCollapse: () -> Unit,
     destination: DesktopDestination,
@@ -7185,7 +7251,7 @@ private fun DesktopSidebar(
     onOpenPinnedPlaylist: (DesktopPlaylistPin) -> Unit,
     onUnpinPlaylist: (DesktopPlaylistPin) -> Unit,
     onMovePinnedPlaylist: (DesktopPlaylistPin, Int) -> Unit,
-    openedCollectionId: String?,
+    openedPin: DesktopPlaylistPin?,
     accountName: String,
     accountAvatar: String?,
     showAccountInSidebar: Boolean,
@@ -7296,6 +7362,11 @@ private fun DesktopSidebar(
                 localPlaylists.filterNot { it.id in ids }
             }
             val playlistNavState = rememberLazyListState()
+            val visiblePin = openedPin?.let { origin ->
+                pinnedPlaylists.firstOrNull { it.identity == origin.identity }
+            }.takeUnless { settingsOpen }
+            val sectionSelected = !settingsOpen && visiblePin == null
+            var pinDrag by remember(pinnedPlaylists, collapsed) { mutableStateOf<SidebarPinDrag?>(null) }
             LazyColumn(
                 state = playlistNavState,
                 modifier = Modifier.fillMaxWidth().weight(1f).desktopTopScrollFade(playlistNavState),
@@ -7303,40 +7374,40 @@ private fun DesktopSidebar(
             ) {
                 item(key = "destinations") {
                     Column {
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Home, DesktopStrings["home", "Home"], !settingsOpen && destination == DesktopDestination.LISTEN_NOW, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Home, DesktopStrings["home", "Home"], sectionSelected && destination == DesktopDestination.LISTEN_NOW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LISTEN_NOW)
                         }
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", !settingsOpen && destination == DesktopDestination.NEW, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", sectionSelected && destination == DesktopDestination.NEW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.NEW)
                         }
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.Search, "Search",
-                            !settingsOpen && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
+                            sectionSelected && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.SEARCH)
                         }
                         // Match the mobile tab bar glyphs; Library and Spotify remain independent destinations.
-                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Library, "Library", !settingsOpen && destination == DesktopDestination.LIBRARY, collapsed = collapsed) {
+                        DesktopSidebarItem(DesktopPrimaryNavigationIcons.Library, "Library", sectionSelected && destination == DesktopDestination.LIBRARY, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LIBRARY)
                         }
                         Spacer(Modifier.height(6.dp))
                         HorizontalDivider(color = desktopChromeDivider())
                         Spacer(Modifier.height(12.dp))
-                        DesktopSidebarItem(BitChordIcons.Clock, "History", !settingsOpen && destination == DesktopDestination.HISTORY, collapsed = collapsed) {
+                        DesktopSidebarItem(BitChordIcons.Clock, "History", sectionSelected && destination == DesktopDestination.HISTORY, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.HISTORY)
                         }
                         val queued by DesktopDownloadQueue.active.collectAsState()
                         DesktopSidebarItem(
                             BitChordIcons.Download,
                             if (queued.isEmpty()) "Downloads" else "Downloads · ${queued.size}",
-                            !settingsOpen && destination == DesktopDestination.DOWNLOADS,
+                            sectionSelected && destination == DesktopDestination.DOWNLOADS,
                             collapsed = collapsed,
                         ) {
                             onDestinationSelected(DesktopDestination.DOWNLOADS)
                         }
-                        DesktopSidebarItem(BitChordIcons.Library, "Local Music", !settingsOpen && destination == DesktopDestination.LOCAL_MUSIC, collapsed = collapsed) {
+                        DesktopSidebarItem(BitChordIcons.Library, "Local Music", sectionSelected && destination == DesktopDestination.LOCAL_MUSIC, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.LOCAL_MUSIC)
                         }
                         DesktopSidebarItem(
-                            BitChordIcons.Library, "Spotify", !settingsOpen && destination == DesktopDestination.SPOTIFY,
+                            BitChordIcons.Library, "Spotify", sectionSelected && destination == DesktopDestination.SPOTIFY,
                             collapsed = collapsed, logo = SharedUiRes.drawable.spotify_logo,
                         ) {
                             onDestinationSelected(DesktopDestination.SPOTIFY)
@@ -7359,7 +7430,27 @@ private fun DesktopSidebar(
                 itemsIndexed(pinnedPlaylists, key = { _, pin -> "pin:${pin.browseId}" }) { index, pin ->
                     DesktopPinnedPlaylistRow(
                         pin = pin,
-                        selected = !settingsOpen && openedCollectionId?.removePrefix("VL") == pin.identity.first,
+                        selected = visiblePin?.identity == pin.identity,
+                        dropIndicator = pinDrag?.let { SidebarPinDropIndicator.at(index, it.source, it.target) },
+                        onDrag = { delta ->
+                            val drag = pinDrag ?: SidebarPinDrag(index, index, 0f)
+                            if (drag.source == index) {
+                                val distance = drag.distance + delta
+                                val spacing = playlistNavState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == "pin:${pin.browseId}" }?.size ?: 0
+                                val target = if (spacing > 0) {
+                                    (index + kotlin.math.round(distance / spacing).toInt()).coerceIn(pinnedPlaylists.indices)
+                                } else index
+                                pinDrag = drag.copy(target = target, distance = distance)
+                            }
+                        },
+                        onDragFinished = { commit ->
+                            val drag = pinDrag
+                            pinDrag = null
+                            if (commit && drag != null && drag.source == index && drag.target != index) {
+                                onMovePinnedPlaylist(pin, drag.target - index)
+                            }
+                        },
                         collapsed = collapsed,
                         onOpen = { onOpenPinnedPlaylist(pin) },
                         onUnpin = { onUnpinPlaylist(pin) },
@@ -7385,14 +7476,14 @@ private fun DesktopSidebar(
                         DesktopSidebarItem(
                             Icons.AutoMirrored.Rounded.PlaylistPlay,
                             playlist.title,
-                            !settingsOpen && openedCollectionId == playlist.browseId,
+                            false,
                         ) { onOpenAccountPlaylist(playlist) }
                     }
                     items(unpinnedLocalPlaylists, key = { "local:${it.id}" }) { playlist ->
                         DesktopSidebarItem(
                             Icons.AutoMirrored.Rounded.PlaylistPlay,
                             playlist.title,
-                            !settingsOpen && openedCollectionId == playlist.id,
+                            false,
                         ) { onOpenLocalPlaylist(playlist) }
                     }
                     if (accountPlaylists.isEmpty() && localPlaylists.isEmpty() && pinnedPlaylists.isEmpty()) {
@@ -7481,7 +7572,7 @@ private fun DesktopSidebarItem(
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (selected) DesktopTheme.palette.navSelectedSurface else Color.Transparent)
                     .desktopHoverFill(alpha = if (selected) 0.035f else 0.075f)
-                    .clickable(onClick = onClick),
+                    .clickable(onClick = onClick).semantics { this.selected = selected },
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) Box(
@@ -7504,6 +7595,7 @@ private fun DesktopSidebarItem(
             .background(if (selected) DesktopTheme.palette.navSelectedSurface else Color.Transparent)
             .desktopHoverFill(alpha = if (selected) 0.035f else 0.075f)
             .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 9.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -8729,7 +8821,7 @@ private data class DesktopNavEntry(
 ) {
     /** What makes two entries the same place: an album that paged in more tracks has not moved. */
     val key: List<Any?>
-        get() = listOf(destination, artist?.browseId, collection?.browseId, collectionPinScope, browse?.browseId, browse?.params, mood?.browseId, mood?.params, showAll?.title, moodGrid, libraryDrillDown, replay, settings)
+        get() = listOf(destination, artist?.browseId, collection?.browseId, collectionPinScope, sidebarPin?.identity, browse?.browseId, browse?.params, mood?.browseId, mood?.params, showAll?.title, moodGrid, libraryDrillDown, replay, settings)
 }
 
 /** Deep enough for any way back anyone takes; the oldest fall off. */
@@ -10414,13 +10506,6 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.APP_UPDATES -> if (updater != null) item(key = section.name) {
-                                SettingsGroup("App Updates") {
-                                    if (settingsRowVisible("App Updates", "version stable preview automatic check download")) {
-                                        DesktopUpdateSettings(updater)
-                                    }
-                                }
-                            }
                             DesktopSettingsSection.ADVANCED -> item(key = section.name) {
                                 SettingsGroup(DesktopStrings["advanced_options", "Advanced options"]) {
                                     SettingsToggle(
@@ -10431,10 +10516,20 @@ private fun DesktopSettingsScreen(
                                     )
                                 }
                             }
-                            DesktopSettingsSection.ABOUT -> item(key = section.name) {
-                                if (settingsRowVisible(DesktopStrings["about", "About"], "Version GitHub Developer Discord Licenses")) {
-                                    DesktopSettingsFooter(onLicenses = onOpenLicenses)
-                                }
+                        }
+                    }
+                    if (category == null) {
+                        item(key = "updates_and_version") {
+                            if (updater != null && settingsRowVisible(
+                                    "App Updates",
+                                    "Automatically check for updates Check for Updates Open updater logs Official releases",
+                                )
+                            ) {
+                                DesktopUpdateSettings(updater)
+                            }
+                            val version = System.getProperty("bitchord.version") ?: "1.9.1"
+                            if (settingsRowVisible("BitChord $version", "Version GitHub Developer Discord Licenses")) {
+                                DesktopSettingsFooter(onLicenses = onOpenLicenses)
                             }
                         }
                     }
@@ -10471,7 +10566,6 @@ private fun desktopSettingsCategoryIcon(category: DesktopSettingsCategory): Imag
     DesktopSettingsCategory.LYRICS -> BitChordIcons.Lyrics
     DesktopSettingsCategory.LIBRARY -> Icons.Rounded.Folder
     DesktopSettingsCategory.DESKTOP -> Icons.Rounded.Settings
-    DesktopSettingsCategory.ABOUT -> Icons.Rounded.Info
 }
 
 /** The centered About footer, matching the Android-style version wordmark. */

@@ -31,6 +31,12 @@ class DesktopSettingsCategoriesTest {
     }
 
     @Test
+    fun settingsIndexHasNoSeparateAboutDestination() {
+        assertEquals(null, DesktopSettingsCategory.entries.find { it.titleKey == "about" })
+        assertEquals(null, DesktopSettingsPage.entries.find { it.name == "ABOUT_SETTINGS" })
+    }
+
+    @Test
     fun backingOutOfAnAudioOutputVisitRestoresItsCategoryBeforeTheIndex() {
         val main = DesktopSettingsPage.MAIN
         val audio = DesktopSettingsCategory.AUDIO.page

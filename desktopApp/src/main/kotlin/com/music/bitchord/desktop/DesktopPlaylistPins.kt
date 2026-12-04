@@ -104,7 +104,7 @@ internal class DesktopPlaylistPins(persistence: DesktopPersistence) {
         )
     }
 
-    /** Swap two visible pins while retaining every hidden profile's slot. */
+    /** Move a visible pin while retaining every hidden profile’s slot. */
     fun move(
         pin: DesktopPlaylistPin,
         delta: Int,
@@ -116,10 +116,10 @@ internal class DesktopPlaylistPins(persistence: DesktopPersistence) {
         val from = visible.indexOfFirst { current[it].identity == pin.identity }
         if (from < 0) return
         val target = visible.getOrNull(from + delta) ?: return
-        val source = visible[from]
+        val reordered = visible.map(current::get).toMutableList()
+        reordered.add(visible.indexOf(target), reordered.removeAt(from))
         save(current.toMutableList().apply {
-            this[source] = current[target]
-            this[target] = current[source]
+            visible.forEachIndexed { index, slot -> this[slot] = reordered[index] }
         })
     }
 

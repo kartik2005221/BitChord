@@ -59,7 +59,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { 'dev-test' }
-          if ($version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { throw 'Invalid build label' }
+          if ($version -notmatch '\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z') { throw 'Invalid build label' }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: WiX for installer audit
@@ -79,8 +79,10 @@ jobs:
 
       - name: Build portable application only
         shell: pwsh
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          .\gradlew.bat :desktopApp:createDistributable "-Pbitchord.version=${{ steps.meta.outputs.version }}" --build-cache
+          .\gradlew.bat :desktopApp:createDistributable "-Pbitchord.version=$env:BUILD_VERSION" --build-cache
 
       - name: Verify Automix native runtime and packaged models
         shell: pwsh
@@ -146,7 +148,7 @@ jobs:
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: BitChord-Portable-${{ inputs.version }}
+          name: BitChord-Portable-${{ steps.meta.outputs.version }}
           path: dist/*-portable.zip
           if-no-files-found: error
           retention-days: 7

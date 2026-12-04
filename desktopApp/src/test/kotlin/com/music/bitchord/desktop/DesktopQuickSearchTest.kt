@@ -237,6 +237,17 @@ class DesktopQuickSearchTest {
         assertEquals(DesktopQuickSearchKeyAction.CONSUME, keys.handle(KeyEvent.VK_ENTER, false, true))
     }
 
+    @Test fun menuShortcutIsClaimedOnlyOnceAndDoesNotPlay() {
+        val keys = DesktopQuickSearchKeys()
+        assertEquals(DesktopQuickSearchKeyAction.PASS, keys.handle(KeyEvent.VK_F10, true, true))
+        repeat(2) {
+            assertEquals(DesktopQuickSearchKeyAction.CONSUME, keys.handle(KeyEvent.VK_F10, true, true, shift = true))
+        }
+        assertEquals(DesktopQuickSearchKeyAction.OPEN_SONG_MENU, keys.handle(KeyEvent.VK_F10, false, true))
+        assertEquals(DesktopQuickSearchKeyAction.CONSUME, keys.handle(KeyEvent.VK_CONTEXT_MENU, true, true))
+        assertEquals(DesktopQuickSearchKeyAction.OPEN_SONG_MENU, keys.handle(KeyEvent.VK_CONTEXT_MENU, false, true))
+    }
+
     @Test fun escapeClosesOnlyAtRelease() {
         val keys = DesktopQuickSearchKeys()
         assertEquals(DesktopQuickSearchKeyAction.CONSUME, keys.handle(KeyEvent.VK_ESCAPE, true, true))

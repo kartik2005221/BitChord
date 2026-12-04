@@ -53,7 +53,7 @@ class DesktopPersistence internal constructor(internal val preferences: Preferen
         if (stored == UNSET) return known.toSet()
         val ticked = stored.split(',').map(String::trim).filter(String::isNotBlank).toSet()
         val offered = readNames(DesktopLyricsClient.KEY_LYRICS_SOURCES_SEEN).toSet()
-        return ticked + known.filterNot { it in offered }
+        return known.filterTo(mutableSetOf()) { it in ticked || it !in offered }
     }
 
     fun saveLyricsEnabledSources(names: Set<String>) {

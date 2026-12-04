@@ -33,7 +33,14 @@ object DesktopSearchClient {
         filter: SearchFilter = SearchFilter.SONGS,
     ): Result<List<SearchResult>> {
         if (query.isBlank()) return Result.failure(IllegalArgumentException("Search query cannot be empty"))
-        return YtMusicRepository.search(query.trim(), filter)
+        if (!filter.requiresAuth) return YtMusicRepository.search(query.trim(), filter)
+        if (!DesktopYouTubeAuth.isSignedIn) return Result.failure(IllegalStateException(LIBRARY_SEARCH_SIGN_IN))
+        val session = DesktopYouTubeAuth.sessionGeneration
+        return YtMusicRepository.searchPage(query.trim(), filter, checkSession = {
+            check(DesktopYouTubeAuth.isSignedIn && session == DesktopYouTubeAuth.sessionGeneration) {
+                "The active YouTube Music account changed"
+            }
+        }).map { it.rows }
     }
 
     suspend fun home(): Result<HomeFeed> = YtMusicRepository.home()
@@ -214,3 +221,5 @@ internal fun browseTypeOf(browseId: String): BrowseType = when {
     browseId.startsWith("UC") -> BrowseType.ARTIST
     else -> BrowseType.OTHER
 }
+
+internal const val LIBRARY_SEARCH_SIGN_IN = "Sign in to YouTube Music to search your library."

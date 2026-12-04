@@ -113,7 +113,7 @@ internal class DesktopQuickSearchState<T>(private val keyOf: (T) -> String) {
 }
 
 internal enum class DesktopQuickSearchKeyAction {
-    PASS, CONSUME, PREVIOUS, NEXT, PLAY, PLAY_KEEP_OPEN, DISMISS, FOCUS_QUERY,
+    PASS, CONSUME, PREVIOUS, NEXT, PLAY, PLAY_KEEP_OPEN, OPEN_SONG_MENU, DISMISS, FOCUS_QUERY,
 }
 
 /**
@@ -159,6 +159,11 @@ internal class DesktopQuickSearchKeys {
                     shift -> DesktopQuickSearchKeyAction.PLAY_KEEP_OPEN
                     else -> DesktopQuickSearchKeyAction.PLAY
                 }
+                DesktopQuickSearchKeyAction.CONSUME
+            }
+            (keyCode == KeyEvent.VK_CONTEXT_MENU && plain) ||
+                (keyCode == KeyEvent.VK_F10 && shift && !ctrl && !alt && !meta) -> {
+                releases[keyCode] = DesktopQuickSearchKeyAction.OPEN_SONG_MENU
                 DesktopQuickSearchKeyAction.CONSUME
             }
             keyCode == KeyEvent.VK_TAB || (keyCode == KeyEvent.VK_K && ctrl && !alt && !shift && !meta) -> {

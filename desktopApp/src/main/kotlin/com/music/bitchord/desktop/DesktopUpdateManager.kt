@@ -127,7 +127,7 @@ internal class DesktopUpdateService(
             cleanCache()
             DesktopUpdateDiskSpace.checkBeforeDownload(installation, directory, requireNotNull(release.asset).size)
             var lastProgress = 0L
-            val file = downloader.download(release, directory) { received, total ->
+            val verified = downloader.download(release, directory) { received, total ->
                 val now = System.nanoTime()
                 if (received == total || now - lastProgress > 100_000_000) {
                     publish(request, DesktopUpdateState(if (received == total) UpdatePhase.VERIFYING else UpdatePhase.DOWNLOADING, release, received, total))
@@ -135,10 +135,10 @@ internal class DesktopUpdateService(
                 }
             }
             currentCoroutineContext().ensureActive()
-            val hash = DesktopUpdateDownloader.sha256(file)
-            currentCoroutineContext().ensureActive()
-            cleanCache(keep = file.parent)
-            publish(request, DesktopUpdateState(UpdatePhase.READY, release, file = file, hash = hash))
+            cleanCache(keep = verified.file.parent)
+            publish(request, DesktopUpdateState(
+                UpdatePhase.READY, release, file = verified.file, hash = verified.publishedSha256,
+            ))
         }
     }
 
@@ -168,7 +168,11 @@ internal class DesktopUpdateService(
         if (ready.phase != UpdatePhase.READY || ready.file == null || ready.hash == null || !canAutoInstall) return
         begin(ready.copy(phase = UpdatePhase.INSTALLING)) { _ ->
             val prepared = try {
-                prepare(installation, ready.file, ready.hash, requireNotNull(ready.release).version)
+                val release = requireNotNull(ready.release)
+                require(Files.size(ready.file) == requireNotNull(release.asset).size) {
+                    "The downloaded update no longer matches its published size."
+                }
+                prepare(installation, ready.file, ready.hash, release.version)
             } catch (failure: Throwable) {
                 DesktopUpdateDiagnostics.logPreflightFailure(installation.format, failure)
                 throw failure

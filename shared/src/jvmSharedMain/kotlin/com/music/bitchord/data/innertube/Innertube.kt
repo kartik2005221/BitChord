@@ -634,8 +634,8 @@ object Innertube {
         put("params", Base64.getEncoder().encodeToString(bytes))
     }
 
-    suspend fun search(query: String, params: String? = null): JsonObject =
-        postMusic("search") {
+    suspend fun search(query: String, params: String? = null, checkSession: (() -> Unit)? = null): JsonObject =
+        postMusic("search", checkSession = checkSession) {
             put("query", query)
             params?.let { put("params", it) }
         }
