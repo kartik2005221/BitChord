@@ -16,12 +16,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.UiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.screens.LocalDesktopCompactHeadings
 
@@ -33,9 +41,18 @@ internal fun DesktopRadioPage(
     listState: LazyListState,
     onSignIn: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenPlaylist: (BrowseItem) -> Unit,
+    accountKey: Any?,
+    loadPreview: suspend (BrowseItem) -> Result<DesktopCollection>,
+    onPlayPreview: (DesktopCollection, Boolean) -> Unit,
+    onSavePreview: (DesktopCollection) -> Unit,
     contentPadding: PaddingValues,
 ) {
+    var preview by remember(accountKey, signedIn, youtubeEnabled) { mutableStateOf<BrowseItem?>(null) }
+    var immediateJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(accountKey, signedIn, youtubeEnabled) {
+        immediateJob?.cancel()
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -81,10 +98,35 @@ internal fun DesktopRadioPage(
                 DesktopShelf(
                     shelf = HomeShelf(section.title, items = section.items),
                     gutter = PAGE_GUTTER,
-                    onItemClick = { card, _ -> card.radioPlaylist()?.let(onOpenPlaylist) },
+                    onItemClick = { card, _ ->
+                        immediateJob?.cancel()
+                        preview = card.radioPlaylist()
+                    },
+                    onItemPlay = { card ->
+                        card.radioPlaylist()?.let { item ->
+                            immediateJob?.cancel()
+                            immediateJob = scope.launch {
+                                loadPreview(item).onSuccess { onPlayPreview(it, false) }
+                                    .onFailure { DesktopPlayerHost.showMessage(it.message ?: "Could not open this mix") }
+                            }
+                        }
+                    },
                 )
             }
         }
+    }
+    val opened = preview
+    if (opened != null) {
+        DesktopTrackPreview(
+            item = opened,
+            load = loadPreview,
+            onDismiss = { preview = null },
+            onPlay = { collection, shuffle ->
+                preview = null
+                onPlayPreview(collection, shuffle)
+            },
+            onSave = onSavePreview,
+        )
     }
 }
 

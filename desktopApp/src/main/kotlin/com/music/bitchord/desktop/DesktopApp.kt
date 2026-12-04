@@ -1198,6 +1198,25 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         playCurrent()
     }
 
+    fun playRadioPreview(collection: DesktopCollection, shuffled: Boolean) {
+        if (!radioAccountIsCurrent() || collection.songs.isEmpty() || partyTrackChangeBlocked()) return
+        val source = collectionSource(collection)
+        val tracks = collection.songs.map { canonicalSong(it).withSource(source) }
+        val ordered = if (shuffled) tracks.shuffled() else tracks
+        liveQueue = if (DesktopListenTogether.state.value.inParty) {
+            DesktopQueue(partyPlaybackQueue(ordered.first()), index = 0)
+        } else DesktopQueue.startingAt(ordered, 0)
+        preShuffleOrder = if (shuffle) tracks.map(DesktopQueue::orderKey) else emptyList()
+        playCurrent()
+    }
+
+    fun saveRadioPreview(collection: DesktopCollection) {
+        if (!radioAccountIsCurrent()) return
+        playlists = playlists + DesktopPlaylist(title = collection.title, songs = collection.songs)
+        persistence.savePlaylists(playlists)
+        DesktopPlayerHost.showMessage("Saved ${collection.title} as a local playlist")
+    }
+
     /**
      * Spotify rows start as metadata placeholders; they must NEVER reach the YouTube Music
      * playback engine as Spotify ids. Background matching fills in the playlist progressively,
@@ -6311,9 +6330,10 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             listState = radioListState,
                             onSignIn = { overlays.signIn = true },
                             onRefresh = { radioReloads++ },
-                            onOpenPlaylist = { item ->
-                                if (radioAccountIsCurrent()) openCollection(item.browseId, item)
-                            },
+                            accountKey = radioScope,
+                            loadPreview = { item -> DesktopSearchClient.browse(item.browseId, item) },
+                            onPlayPreview = ::playRadioPreview,
+                            onSavePreview = ::saveRadioPreview,
                             contentPadding = sharedPagePadding,
                         )
                         destination == DesktopDestination.NEW -> DesktopNewPage(
@@ -11300,12 +11320,13 @@ internal fun DesktopShelf(
     shelf: HomeShelf,
     onItemClick: (ShelfItem, String?) -> Unit,
     gutter: Dp = DesktopPageGutter,
+    onItemPlay: ((ShelfItem) -> Unit)? = null,
 ) {
     Column {
         SectionTitle(shelf.title, shelf.subtitle, gutter)
         DesktopScrollableRow(gutter = gutter) {
             items(shelf.items, key = { it.videoId ?: it.browseId ?: it.title }) { item ->
-                DesktopShelfCard(item) { onItemClick(it, shelf.title) }
+                DesktopShelfCard(item, onItemPlay) { onItemClick(it, shelf.title) }
             }
         }
     }
@@ -11429,7 +11450,11 @@ internal fun BoxScope.DesktopShelfArrow(
 }
 
 @Composable
-internal fun DesktopShelfCard(item: ShelfItem, onClick: (ShelfItem) -> Unit) {
+internal fun DesktopShelfCard(
+    item: ShelfItem,
+    onPlay: ((ShelfItem) -> Unit)? = null,
+    onClick: (ShelfItem) -> Unit,
+) {
     val width = if (item.isVideo) 252.dp else 158.dp
     val shape = RoundedCornerShape(12.dp)
     val artworkHoverInteraction = remember { MutableInteractionSource() }
@@ -11458,6 +11483,15 @@ internal fun DesktopShelfCard(item: ShelfItem, onClick: (ShelfItem) -> Unit) {
                 hoverMode = ArtworkHoverMode.DARKEN_ONLY,
                 hovered = artworkHovered,
             )
+            if (onPlay != null && artworkHovered) {
+                IconButton(
+                    onClick = { onPlay(item) },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        .background(DesktopAccent, CircleShape),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, "Play ${item.title}", tint = DesktopOnAccent)
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text(

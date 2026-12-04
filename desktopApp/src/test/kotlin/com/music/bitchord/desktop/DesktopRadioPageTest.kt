@@ -11,6 +11,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.music.bitchord.data.model.BrowseItem
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UiState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,7 +19,7 @@ import kotlin.test.assertEquals
 class DesktopRadioPageTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun displaysEachStateAndOpensThePlaylistRatherThanItsTrack() = runDesktopComposeUiTest(width = 720, height = 420) {
+    fun displaysEachStateAndOpensThePlaylistRatherThanItsTrack() = runDesktopComposeUiTest(width = 800, height = 720) {
         val signedIn = mutableStateOf(false)
         val enabled = mutableStateOf(true)
         val mix = ShelfItem("Mix Test", "For you", null, videoId = "track", browseId = "VLRDmix")
@@ -29,6 +30,12 @@ class DesktopRadioPageTest {
         var signIns = 0
         var refreshes = 0
         var opened: BrowseItem? = null
+        var played: Pair<DesktopCollection, Boolean>? = null
+        var saved: DesktopCollection? = null
+        val first = Song("test-first", "First track", "Artist", null, "2:00")
+        val second = Song("test-second", "Second track", "Artist", null, "2:00")
+        val snapshot = DesktopCollection("VLRDmix", "Mix Test", "For you", null, BrowseType.PLAYLIST,
+            listOf(first, second, first), continuation = "more")
         setContent {
             DesktopRadioPage(
                 youtubeEnabled = enabled.value,
@@ -37,7 +44,13 @@ class DesktopRadioPageTest {
                 listState = listState,
                 onSignIn = { signIns++ },
                 onRefresh = { refreshes++ },
-                onOpenPlaylist = { opened = it },
+                accountKey = "fixture",
+                loadPreview = {
+                    opened = it
+                    Result.success(snapshot)
+                },
+                onPlayPreview = { collection, shuffle -> played = collection to shuffle },
+                onSavePreview = { saved = it },
                 contentPadding = PaddingValues(),
             )
         }
@@ -48,7 +61,13 @@ class DesktopRadioPageTest {
         onNodeWithText("YouTube Music is disabled").assertIsDisplayed()
         runOnIdle { enabled.value = true; signedIn.value = true }
         onNodeWithText("Mix Test").performClick()
+        onNodeWithText("Showing the first 3 tracks.").assertIsDisplayed()
+        onNodeWithText("Second track").assertIsDisplayed()
+        onNodeWithText("Save as playlist").performClick()
+        onNodeWithText("Shuffle").performClick()
         runOnIdle {
+            assertEquals(snapshot, saved)
+            assertEquals(snapshot to true, played)
             assertEquals(BrowseItem("VLRDmix", "Mix Test", "For you", null, BrowseType.PLAYLIST), opened)
             state.value = UiState.Loading
         }
