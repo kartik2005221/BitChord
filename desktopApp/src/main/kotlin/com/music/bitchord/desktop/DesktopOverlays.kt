@@ -67,7 +67,6 @@ internal enum class DesktopSettingsPage {
     LYRICS_SETTINGS,
     LIBRARY_SETTINGS,
     DESKTOP_SETTINGS,
-    ABOUT_SETTINGS,
     EQUALIZER,
     AUDIO_OUTPUT,
     LISTEN_TOGETHER,

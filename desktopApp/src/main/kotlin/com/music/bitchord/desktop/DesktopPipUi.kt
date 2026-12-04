@@ -88,7 +88,7 @@ internal fun DesktopPipUi(
                     PipAction("Return to main window", Icons.AutoMirrored.Rounded.OpenInNew, onRestore)
                     PipAction(if (preferences.pinned) "Disable always on top" else "Always on top", Icons.Rounded.PushPin,
                         onPin, selected = preferences.pinned, enabled = pinSupported)
-                    PipAction(if (preferences.lyrics) "Hide lyrics" else "Show lyrics", Icons.Rounded.Lyrics,
+                    PipAction(if (preferences.lyrics) "Hide Lyrics Preview" else "Show lyrics", Icons.Rounded.Lyrics,
                         onLyrics, selected = preferences.lyrics)
                     PipAction("Close picture in picture", Icons.Rounded.Close, onClose)
                 }

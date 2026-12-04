@@ -95,11 +95,15 @@ jobs:
 
       - name: Run tests
         if: ${{ inputs.run_tests }}
-        run: xvfb-run -a ./gradlew :shared:jvmTest :sharedUi:jvmTest :desktopApp:test "-Pbitchord.version=${{ steps.meta.outputs.version }}"
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
+        run: xvfb-run -a ./gradlew :shared:jvmTest :sharedUi:jvmTest :desktopApp:test "-Pbitchord.version=$BUILD_VERSION"
 
       # Manual quick builds wrap jpackage once; the reusable audit also checks native packages.
       - name: Build portable Linux application
-        run: ./gradlew :desktopApp:createDistributable "-Pbitchord.version=${{ steps.meta.outputs.version }}" --build-cache
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
+        run: ./gradlew :desktopApp:createDistributable "-Pbitchord.version=$BUILD_VERSION" --build-cache
 
       - name: Build and inspect DEB/RPM for updater audit
         if: ${{ inputs.audit_packages }}
@@ -128,18 +132,22 @@ jobs:
 
       - name: Build AppImage
         shell: bash
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           desktopApp/packaging/appimage.sh \
             desktopApp/build/compose/binaries/main/app/BitChord \
-            "dist/BitChord-${{ steps.meta.outputs.version }}-linux-x86_64.AppImage" \
+            "dist/BitChord-$BUILD_VERSION-linux-x86_64.AppImage" \
             "$PWD/appimagetool.AppImage"
 
       - name: Verify portable AppImage without FUSE
         shell: bash
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          appimage="dist/BitChord-${{ steps.meta.outputs.version }}-linux-x86_64.AppImage"
+          appimage="dist/BitChord-$BUILD_VERSION-linux-x86_64.AppImage"
           test -s "$appimage"
           chmod +x "$appimage"
           "$appimage" --appimage-extract > /dev/null
