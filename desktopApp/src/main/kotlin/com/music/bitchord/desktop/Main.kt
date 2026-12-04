@@ -59,6 +59,13 @@ fun main() {
     StreamResolver.maxKbps = {
         DesktopStreamClient.ceiling.get() ?: DesktopSourceRegistry.ceiling(null).maxKbps
     }
+    if (!welcomeLaunch.showWelcome) startDesktopYouTubeResolver()
+    // The public "apps open right now" count; see Presence.
+    DesktopPresence.install()
+    desktopMain(welcomeLaunch)
+}
+
+internal fun startDesktopYouTubeResolver() {
     InnerTubeXResolver.init(
         filesDir = DesktopMediaCache.directory.toFile(),
         store = DesktopInnerTubeXStore,
@@ -67,9 +74,6 @@ fun main() {
             available = { DesktopPoTokenWebView.available },
         ).asTokenProvider(),
     )
-    // The public "apps open right now" count; see Presence.
-    DesktopPresence.install()
-    desktopMain(welcomeLaunch)
 }
 
 @OptIn(FlowPreview::class)
