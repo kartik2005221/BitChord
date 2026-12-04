@@ -10243,13 +10243,6 @@ private fun DesktopSettingsScreen(
                                         presenceEnabled,
                                         DesktopPresence::setEnabled,
                                     )
-                                    val partyHealthEnabled by DesktopListenTogether.automaticHealthCheck.collectAsState()
-                                    SettingsToggle(
-                                        "Automatically test the party server",
-                                        "Check the Listen Together server at startup and when its address changes.",
-                                        partyHealthEnabled,
-                                        DesktopListenTogether::setAutomaticHealthCheck,
-                                    )
                                 }
                             }
                             DesktopSettingsSection.ADVANCED -> item(key = section.name) {
