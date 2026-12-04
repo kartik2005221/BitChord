@@ -96,4 +96,12 @@
     <string name="d_off">关闭</string>
     <string name="d_ui_scale">界面缩放</string>
     <string name="d_ui_scale_subtitle">调整 BitChord 中的文字、控件和面板大小。</string>
+    <string name="show_total_duration">显示总时长</string>
+    <string name="show_total_duration_subtitle">在已播放时间旁显示曲目总时长</string>
+    <string name="hide_lyrics_preview">隐藏歌词预览</string>
+    <string name="hide_lyrics_preview_subtitle">在播放器和详情面板中隐藏预览</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">动态封面开启时在播放详情中显示 Spotify 短片</string>
+    <string name="d_reduce_animation">减少动画</string>
+    <string name="d_reduce_animation_subtitle">减少播放器和桌面界面中的动画效果</string>
 </resources>

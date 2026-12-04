@@ -107,19 +107,17 @@ internal fun DesktopNowPlayingDetailsPanel(
         artistLoading = false
     }
 
-    // Spotify Canvas is opt-in through the existing account session and the existing
-    // Animated Canvas setting. Reuse the main player's Spotify hit when available.
     val animatedCanvas by DesktopPlayerSettings.animatedCanvas.collectAsState()
-    var spotifyCanvas by remember(song.videoId, song.title, song.artist) {
+    val spotifyEnabled by DesktopPlayerSettings.options.spotifyCanvasEnabled.collectAsState()
+    val hideLyricsPreview by DesktopPlayerSettings.hideLyricsPreview.collectAsState()
+    val useSpotifyCanvas = animatedCanvas && spotifyEnabled
+    var spotifyCanvas by remember(song.videoId, song.title, song.artist, song.albumName, useSpotifyCanvas) {
         mutableStateOf<DesktopCanvasArtwork?>(null)
     }
     // Look for Canvas silently. When it is unavailable, the album artwork remains the
     // fallback; the details panel does not need to expose lookup diagnostics to listeners.
-    LaunchedEffect(song.videoId, song.title, song.artist, song.albumName, animatedCanvas) {
-        spotifyCanvas = null
-        if (animatedCanvas && DesktopSpotifyToken.cookie().isNotBlank()) {
-            spotifyCanvas = runCatching { DesktopCanvasClient.lookupSpotify(song) }.getOrNull()
-        }
+    LaunchedEffect(song.videoId, song.title, song.artist, song.albumName, useSpotifyCanvas) {
+        if (useSpotifyCanvas) spotifyCanvas = DesktopCanvasClient.lookupSpotify(song)
     }
 
     val shape = RoundedCornerShape(9.dp)
@@ -277,13 +275,15 @@ internal fun DesktopNowPlayingDetailsPanel(
                 }
             }
         }
-        LyricsPreviewCard(
-            lyrics = lyrics,
-            loading = lyricsLoading,
-            position = position,
-            onShowLyrics = onShowLyrics,
-            surfaceColor = lyricsCardColor,
-        )
+        if (!hideLyricsPreview) {
+            LyricsPreviewCard(
+                lyrics = lyrics,
+                loading = lyricsLoading,
+                position = position,
+                onShowLyrics = onShowLyrics,
+                surfaceColor = lyricsCardColor,
+            )
+        }
         ArtistOverviewCard(
             artistName = artistPage?.name?.takeIf(String::isNotBlank) ?: song.artist,
             artistImage = artistPage?.thumbnailUrl,

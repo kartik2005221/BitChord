@@ -96,4 +96,12 @@
     <string name="d_off">끄기</string>
     <string name="d_ui_scale">UI 배율</string>
     <string name="d_ui_scale_subtitle">BitChord 전체의 텍스트, 컨트롤 및 패널 크기를 조절합니다.</string>
+    <string name="show_total_duration">전체 재생 시간 표시</string>
+    <string name="show_total_duration_subtitle">경과 시간 옆에 곡 길이를 표시합니다</string>
+    <string name="hide_lyrics_preview">가사 미리 보기 숨기기</string>
+    <string name="hide_lyrics_preview_subtitle">플레이어와 세부 정보 패널에서 미리 보기를 숨깁니다</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">움직이는 표지가 켜져 있을 때 재생 세부 정보에 Spotify 클립을 표시합니다</string>
+    <string name="d_reduce_animation">애니메이션 줄이기</string>
+    <string name="d_reduce_animation_subtitle">플레이어와 데스크톱 인터페이스의 움직임을 줄입니다</string>
 </resources>
