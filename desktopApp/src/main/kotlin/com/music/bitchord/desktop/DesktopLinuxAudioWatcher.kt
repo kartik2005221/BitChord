@@ -3,32 +3,11 @@ package com.music.bitchord.desktop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-/**
- * Linux's answer to the Windows endpoint watcher (`window_jni.cpp`'s
- * `IMMNotificationClient`): notice that the set of outputs changed, and bump
- * [DesktopAudioDevices.systemChanged] so open lists re-enumerate and
- * [DesktopPlaybackEngine] reconfigures the line.
- *
- * Windows gets its event pushed by the OS. Linux offers no portable push for
- * this — the D-Bus route would mean speaking to PipeWire's private
- * `org.pipewire.PipeWire` protocol or parsing WirePlumper state, neither of
- * which a dependency-free watcher should — so this asks the kernel instead:
- * `/proc/asound/cards` names the cards ALSA (and so `default`, which PipeWire
- * occupies on a normal desktop) presents. Reading it every few seconds costs
- * almost nothing and misses nothing that matters; a Bluetooth or USB DAC
- * appearing is a card row, whether or not PipeWire was up when we started.
- *
- * What it deliberately does not do: watch the *default route's* target move
- * between existing cards (headphones vs speakers on one card, for instance).
- * On PipeWire the `default` mixer itself follows the desktop's routing, so an
- * open line on `default` already plays where the desktop says; only per-card
- * `plughw` lines need this watcher's reconfigure.
- */
+/** Updates the output pickers when the set of Linux routes changes. */
 internal object DesktopLinuxAudioWatcher {
 
     private const val CARDS = "/proc/asound/cards"
@@ -44,17 +23,14 @@ internal object DesktopLinuxAudioWatcher {
         if (started || !DesktopPlatform.isLinux) return
         started = true
         scope.launch {
-            var last = readCards()
-            var lastSinks = DesktopLinuxPulseAudio.snapshot()
+            var last = inventory()
             while (true) {
                 delay(POLL_MS)
-                val now = readCards()
-                val sinks = DesktopLinuxPulseAudio.snapshot()
-                if (now != last || sinks != lastSinks) {
+                val now = inventory()
+                if (now != last) {
                     last = now
-                    lastSinks = sinks
                     DesktopAudioDevices.systemChanged()
-                    DesktopTrackLog.log("audio devices changed ($now)")
+                    DesktopTrackLog.log("audio devices changed")
                 }
                 // A Bluetooth sink-input can appear after playback begins; route it even if
                 // the sink inventory itself has not changed.
@@ -62,6 +38,8 @@ internal object DesktopLinuxAudioWatcher {
             }
         }
     }
+
+    private fun inventory(): Any = DesktopLinuxPulseAudio.snapshot() ?: readCards()
 
     /** The cards file's text, normalised so formatting churn does not count as a change. */
     private fun readCards(): String = runCatching {

@@ -19,6 +19,15 @@ internal class DesktopDownloadsSettings(private val prefs: Preferences) {
     fun autoUpdate(): Boolean = prefs.getBoolean("downloads_auto_update_on_open", false)
     fun setAutoUpdate(value: Boolean) = prefs.putBoolean("downloads_auto_update_on_open", value)
 
+    fun likedDownloadCap(): Long = prefs.getLong("liked_download_cap", LIKED_DOWNLOAD_DEFAULT_CAP)
+        .coerceIn(LIKED_DOWNLOAD_MIB, 100L * 1024L * LIKED_DOWNLOAD_MIB)
+
+    fun setLikedDownloadCap(bytes: Long) = prefs.putLong("liked_download_cap", bytes)
+    fun likedDownloadOwner(): String? = prefs.get("liked_download_account", null)
+    fun setLikedDownloadOwner(owner: String?) {
+        if (owner == null) prefs.remove("liked_download_account") else prefs.put("liked_download_account", owner)
+    }
+
     fun initialTab(): DownloadsTab = when (val choice = openingTab()) {
         DownloadsOpeningTab.LAST_USED -> lastTab()
         else -> DownloadsTab.valueOf(choice.name)

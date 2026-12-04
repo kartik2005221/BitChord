@@ -85,6 +85,36 @@ class DesktopSpatialAudioTest {
     }
 }
 
+class DesktopSpatialLimiterTest {
+    @Test
+    fun `post mix limiter reduces stereo overs without moving the stereo balance`() {
+        val widener = DesktopSpatialAudio(2, 48_000).apply { enabled = true }
+        val limiter = DesktopSpatialLimiter().apply { configure(48_000) }
+        val pcm = floatArrayOf(0.9f, -0.62f, 0f, 0f)
+        widener.process(pcm, pcm.size)
+        assertTrue(abs(pcm[0]) > 1f)
+        val ratio = pcm[0] / pcm[1]
+
+        limiter.process(pcm, pcm.size, spatialApplied = true)
+
+        assertTrue(abs(pcm[0]) in 0.97f..0.986f)
+        assertEquals(ratio, pcm[0] / pcm[1], 0.00001f)
+        assertEquals(0f, pcm[2])
+    }
+
+    @Test
+    fun `bypass leaves PCM intact and resets reduction`() {
+        val limiter = DesktopSpatialLimiter().apply { configure(48_000) }
+        limiter.process(floatArrayOf(2f, -2f), 2, spatialApplied = true)
+        val bypass = floatArrayOf(1.3f, -1.1f)
+        limiter.process(bypass, 2, spatialApplied = false)
+        assertTrue(bypass.contentEquals(floatArrayOf(1.3f, -1.1f)))
+        val quiet = floatArrayOf(0.4f, -0.3f)
+        limiter.process(quiet, 2, spatialApplied = true)
+        assertTrue(quiet.contentEquals(floatArrayOf(0.4f, -0.3f)))
+    }
+}
+
 class DesktopSilenceSkipperTest {
 
     private val rate = 8_000

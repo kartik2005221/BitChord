@@ -6,6 +6,7 @@ import com.music.bitchord.playback.PlaybackPosition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,18 +20,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Scale
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.ui.graphics.toImageBitmap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -93,7 +104,19 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
  * Everything here is keyed on the cover's [url] — see [rememberPlayerArtwork].
  */
 @Stable
-internal class PlayerArtwork(val url: String?, private val context: PlatformContext) {
+internal class PlayerArtwork(
+    val url: String?,
+    private val context: PlatformContext,
+    val usesFullSizeStill: Boolean = false,
+) {
+    var still by mutableStateOf<ImageBitmap?>(null)
+        private set
+
+    fun displayStill(bitmap: ImageBitmap) {
+        still = bitmap
+        loaded = true
+    }
+
     /**
      * Whether the cover is on screen. Keyed on the artwork rather than on the
      * track, because that is what it actually describes and because only Coil
@@ -169,8 +192,38 @@ internal class PlayerArtwork(val url: String?, private val context: PlatformCont
 }
 
 @Composable
-internal fun rememberPlayerArtwork(remoteArt: String?): PlayerArtwork {
+internal fun rememberPlayerArtwork(song: Song, remoteArt: String?, hidden: Boolean): PlayerArtwork {
     val context = LocalPlatformContext.current
+    val sources = PlayerPlatform.host.playerStillSources(song, remoteArt, ART_PX)
+    if (sources != null) {
+        // A source or metadata upgrade may revise the URL without changing the queue entry.
+        // A different entry or privacy state must never inherit the last cover.
+        val art = remember(song.queueEntryId ?: song.videoId, hidden, context) {
+            PlayerArtwork(null, context, usesFullSizeStill = true)
+        }
+        LaunchedEffect(art, sources) {
+            val image = loadPlayerStill(sources, ImageBitmap::width) { source ->
+                // Coil's file URL mapper interprets Windows drive paths differently.
+                // A File keeps the native path intact on either desktop platform.
+                val data = if (source.url.startsWith("file:", ignoreCase = true)) {
+                    runCatching { java.io.File(java.net.URI(source.url)) }.getOrNull() ?: return@loadPlayerStill null
+                } else source.url
+                val request = ImageRequest.Builder(context)
+                    .data(data)
+                    .size(ART_PX)
+                    .scale(Scale.FIT)
+                    // Isolate the sleeve decode from the smaller palette/blur caches.
+                    .memoryCacheKeyExtra("full-size-player-still", ART_PX.toString())
+                    .build()
+                val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
+                result?.image?.toImageBitmap()
+            }
+            currentCoroutineContext().ensureActive()
+            if (image != null) art.displayStill(image)
+        }
+        return art
+    }
+
     val artUrl = remoteArt?.artworkAt(ART_PX)
     val art = remember(artUrl) { PlayerArtwork(artUrl, context) }
     LaunchedEffect(artUrl, art.failed) {
@@ -182,6 +235,37 @@ internal fun rememberPlayerArtwork(remoteArt: String?): PlayerArtwork {
         art.retry()
     }
     return art
+}
+
+internal suspend fun <T> loadPlayerStill(
+    sources: List<PlayerStillSource>,
+    width: (T) -> Int,
+    load: suspend (PlayerStillSource) -> T?,
+): T? {
+    if (sources.isEmpty()) return null
+    repeat(ART_RETRIES + 1) { attempt ->
+        if (attempt > 0) delay(ART_RETRY_DELAY_MS)
+        for (source in sources) {
+            val still = load(source)
+            if (still != null && width(still) >= source.minimumWidth) return still
+        }
+    }
+    return null
+}
+
+@Composable
+internal fun PlayerSleeveImage(art: PlayerArtwork, modifier: Modifier = Modifier) {
+    if (art.usesFullSizeStill) {
+        art.still?.let { bitmap -> Image(bitmap, null, modifier, contentScale = ContentScale.Fit) }
+    } else {
+        AsyncImage(
+            model = art.request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onState = art::onState,
+            modifier = modifier,
+        )
+    }
 }
 
 /**

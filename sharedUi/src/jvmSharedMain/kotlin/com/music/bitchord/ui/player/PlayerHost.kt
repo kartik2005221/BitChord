@@ -38,6 +38,10 @@ interface PlayerHost {
     val watchOutput: StateFlow<WatchOutputUi> get() = NoWatch
 
     val settings: PlayerSettingsSource
+    /** Whether transport glyphs give visual feedback while held down. */
+    val transportPressFeedback: Boolean get() = false
+
+    val wrapTrackTitle: Boolean get() = false
 
     /** A Canvas already settled for [song], without a lookup. */
     fun cachedCanvas(song: Song): CanvasArtwork?
@@ -83,6 +87,9 @@ interface PlayerHost {
      */
     @Composable
     fun rememberRemoteArtworkUrl(song: Song?): String?
+
+    /** Ordered, full-size stills for platforms with a dedicated sleeve loader. */
+    fun playerStillSources(song: Song, artworkUrl: String?, size: Int): List<PlayerStillSource>? = null
 
     /** The system output level the player's volume bar drives, if it drives one. */
     val volume: SystemVolume
@@ -145,6 +152,9 @@ interface PlayerHost {
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
 }
+
+/** A still rendition whose decoded width can distinguish it from a provider placeholder. */
+data class PlayerStillSource(val url: String, val minimumWidth: Int = 1)
 
 private val NoCast = MutableStateFlow(CastUi())
 
@@ -242,6 +252,7 @@ interface PlayerSettingsSource {
     val canvasOverCellular: StateFlow<Boolean>
     val fullBleedArtwork: StateFlow<Boolean>
     val hideSongStatus: StateFlow<Boolean>
+    val hideLyricsPreview: StateFlow<Boolean> get() = DefaultPlayerOption
     val hideVolumeBar: StateFlow<Boolean>
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val legacyMeshGradient: StateFlow<Boolean>
@@ -254,6 +265,7 @@ interface PlayerSettingsSource {
     val reduceAnimation: StateFlow<Boolean>
     val reduceDynamicBlur: StateFlow<Boolean>
     val showNerdStats: StateFlow<Boolean>
+    val showTotalDuration: StateFlow<Boolean> get() = DefaultPlayerOption
     val smartAnalysis: StateFlow<SmartAnalysis>
     /**
      * Automix's detailed stats line — both songs' analysis, then the planned
@@ -281,6 +293,7 @@ interface PlayerSettingsSource {
 }
 
 private val DefaultArtworkPrivacyStrength = MutableStateFlow(2)
+private val DefaultPlayerOption = MutableStateFlow(false)
 private val DefaultHideVideoForArtworkPrivacy = MutableStateFlow(false)
 enum class SharedArtworkScope { BROWSING, PLAYER }
 val LocalArtworkScope = staticCompositionLocalOf { SharedArtworkScope.BROWSING }

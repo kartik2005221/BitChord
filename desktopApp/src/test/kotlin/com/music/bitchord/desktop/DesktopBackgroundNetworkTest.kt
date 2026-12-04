@@ -21,9 +21,8 @@ import kotlin.test.assertNull
 
 class DesktopBackgroundNetworkTest {
     @Test
-    fun disabledPartyHealthSkipsAddressChangesAndLeavesExplicitTestAvailable() = runBlocking {
+    fun savingThePartyServerDoesNotProbeItAndDialogTestDoes() = runBlocking {
         val previousServer = DesktopListenTogether.customServerUrl.value
-        val previousAuto = DesktopListenTogether.automaticHealthCheck.value
         val calls = LinkedBlockingQueue<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/healthz") { exchange ->
@@ -36,24 +35,16 @@ class DesktopBackgroundNetworkTest {
         }
         server.start()
         try {
-            DesktopListenTogether.setAutomaticHealthCheck(false)
             DesktopListenTogether.setCustomServerUrl("http://127.0.0.1:${server.address.port}").getOrThrow()
             assertEquals(DesktopListenTogether.Health.UNCHECKED, DesktopListenTogether.serverStatus.value.health)
             assertNull(calls.poll(300, TimeUnit.MILLISECONDS))
-            DesktopListenTogether.refreshServerHealth()
             withTimeout(5_000) {
-                DesktopListenTogether.serverStatus.first { it.health == DesktopListenTogether.Health.ONLINE }
+                DesktopListenTogether.wakeServer()
             }
-            assertEquals("GET /healthz", calls.poll())
-            DesktopListenTogether.setAutomaticHealthCheck(true)
-            withTimeout(5_000) {
-                DesktopListenTogether.serverStatus.first { it.health == DesktopListenTogether.Health.ONLINE }
-            }
+            assertEquals(DesktopListenTogether.Health.ONLINE, DesktopListenTogether.serverStatus.value.health)
             assertEquals("GET /healthz", calls.poll())
         } finally {
-            DesktopListenTogether.setAutomaticHealthCheck(false)
             DesktopListenTogether.setCustomServerUrl(previousServer).getOrThrow()
-            DesktopListenTogether.setAutomaticHealthCheck(previousAuto)
             server.stop(0)
         }
     }

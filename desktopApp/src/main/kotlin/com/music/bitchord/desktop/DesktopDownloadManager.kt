@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.net.HttpURLConnection
 import java.net.URI
@@ -16,14 +18,43 @@ import java.nio.file.attribute.BasicFileAttributes
 
 /** Downloads resolved audio into the user's own BitChord folder. */
 object DesktopDownloadManager {
+    private val likedTransfer = Mutex()
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
     internal fun directory(): Path = Path.of(System.getProperty("user.home"), "Music", "BitChord")
+
+    internal fun likedDirectory(): Path = directory().resolve("Liked Music")
+
+    internal fun likedBudget(cap: Long): DesktopLikedDownloadBudget {
+        val path = likedDirectory()
+        val used = if (Files.isDirectory(path)) {
+            Files.list(path).use { files ->
+                files.filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                    .mapToLong { Files.size(it) }.sum()
+            }
+        } else 0L
+        var root = path
+        while (!Files.exists(root)) root = root.parent
+        return DesktopLikedDownloadBudget(cap, used, Files.getFileStore(root).usableSpace)
+    }
+
+    internal suspend fun downloadLiked(
+        song: Song,
+        owner: String,
+        onProgress: (Long, Long?) -> Unit,
+    ): Result<Song> = likedTransfer.withLock {
+        val settings = DesktopDownloadsSettings(DesktopPersistence().preferences)
+        check(settings.likedDownloadOwner() == owner && activeLikedDownloadOwner() == owner) {
+            "Sign in to the enabled YouTube Music profile to retry this download"
+        }
+        download(song, likedStorageCap = settings.likedDownloadCap(), onProgress = onProgress)
+    }
 
     /** Keeps an interrupted transfer in place and resumes it when the user tries again. */
     suspend fun download(
         song: Song,
         quality: String = DesktopPersistence().string("download_quality", "LOSSLESS"),
+        likedStorageCap: Long? = null,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
     ): Result<Song> {
         val job = currentCoroutineContext()[Job]
@@ -31,13 +62,15 @@ object DesktopDownloadManager {
         return try {
             require(song.localPath == null) { "This track is already local" }
             val stream = DesktopMusicSources.resolve(song, quality, forDownload = true).getOrThrow()
-            val directory = directory()
+            val directory = if (likedStorageCap == null) directory() else likedDirectory()
             Files.createDirectories(directory)
             val safeName = buildString {
                 append(song.artist)
                 append(" - ")
                 append(song.title)
-            }.replace(ILLEGAL_FILENAME, "_").trim().take(180).ifBlank { song.videoId }
+            }.replace(ILLEGAL_FILENAME, "_").trim().take(180).ifBlank { song.videoId }.let { name ->
+                if (likedStorageCap == null) name else "$name [${song.videoId.replace(ILLEGAL_FILENAME, "_")}]"
+            }
             // A manifest is an index of the audio, not the audio: fetched as a file it saved a few
             // KB of XML as `.flac`. Its segments are fMP4, so it can only become FLAC or M4A.
             val manifest = DesktopManifestDownload.isManifest(stream)
@@ -48,10 +81,14 @@ object DesktopDownloadManager {
                 return Result.success(song.onDisk(target))
             }
 
+            fun checkedOutput(output: java.io.OutputStream, limit: Long?): java.io.OutputStream =
+                if (limit == null) output else DesktopLikedDownloadOutput(output, limit)
+
             if (manifest) {
                 // Segments are fetched and joined whole, so there is no partial file to resume.
                 Files.deleteIfExists(temporary)
-                Files.newOutputStream(temporary).buffered().use { output ->
+                val limit = likedStorageCap?.let { likedBudget(it).remaining() }
+                checkedOutput(Files.newOutputStream(temporary).buffered(), limit).use { output ->
                     DesktopManifestDownload.save(
                         stream,
                         extension,
@@ -61,6 +98,7 @@ object DesktopDownloadManager {
                     ) { done, total -> onProgress(done, total) }
                 }
                 check(Files.size(temporary) > 0L) { "Download failed: nothing was sent" }
+                currentCoroutineContext().ensureActive()
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
                 return Result.success(song.onDisk(target))
             }
@@ -84,12 +122,16 @@ object DesktopDownloadManager {
                     ?.takeIf { it > 0L }
                     ?: connection.contentLengthLong.takeIf { it > 0L }?.let { it + offset }
                 if (!append && existing > 0L) Files.deleteIfExists(temporary)
-                Files.newOutputStream(
+                val limit = likedStorageCap?.let { likedBudget(it).remaining() }
+                if (limit != null && total != null && total - offset > limit) {
+                    throw DesktopLikedDownloadLimitReached()
+                }
+                checkedOutput(Files.newOutputStream(
                     temporary,
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE,
                     if (append) StandardOpenOption.APPEND else StandardOpenOption.TRUNCATE_EXISTING,
-                ).use { output ->
+                ), limit).use { output ->
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         var downloaded = offset
@@ -109,6 +151,7 @@ object DesktopDownloadManager {
                 connection.disconnect()
             }
             check(Files.size(temporary) > 0L) { "Download failed: nothing was sent" }
+            currentCoroutineContext().ensureActive()
             runCatching {
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             }.getOrElse {

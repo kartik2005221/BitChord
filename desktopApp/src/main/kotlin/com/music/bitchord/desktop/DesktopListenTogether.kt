@@ -85,6 +85,7 @@ internal object DesktopListenTogether {
         val health: Health = Health.UNCHECKED,
         val latencyMs: Long = 0,
         val isFallback: Boolean = false,
+        val elapsedSeconds: Int = 0,
     )
 
     data class State(
@@ -156,10 +157,6 @@ internal object DesktopListenTogether {
     val hasServer: Boolean get() = DEFAULT_SERVER.isNotBlank() || _customServer.value.isNotBlank()
 
     private var socketJob: Job? = null
-    private val _automaticHealthCheck = MutableStateFlow(persistence.boolean(KEY_AUTO_HEALTH, false))
-    val automaticHealthCheck = _automaticHealthCheck.asStateFlow()
-    private var healthJob: Job? = null
-    private var automaticProbe = false
     private var session: DefaultClientWebSocketSession? = null
     private var token: String? = null
     @Volatile private var effectiveIdleServerBase: String = DEFAULT_SERVER
@@ -167,10 +164,6 @@ internal object DesktopListenTogether {
 
     private data class StaleParty(val code: String, val token: String, val server: String)
     private var staleParty = readStaleParty()
-
-    init {
-        if (_automaticHealthCheck.value) refreshServerHealth(automatic = true)
-    }
 
     private fun readStaleParty(): StaleParty? {
         val staleCode = persistence.string(KEY_CODE)
@@ -200,28 +193,12 @@ internal object DesktopListenTogether {
     }
 
     @Synchronized
-    fun setAutomaticHealthCheck(value: Boolean) {
-        if (_automaticHealthCheck.value == value) return
-        persistence.saveBoolean(KEY_AUTO_HEALTH, value)
-        _automaticHealthCheck.value = value
-        if (value) refreshServerHealth(automatic = true)
-        else if (automaticProbe && healthJob?.isActive == true) {
-            healthJob?.cancel()
-            _serverStatus.value = ServerStatus()
-        }
-    }
-
-    @Synchronized
     fun setCustomServerUrl(value: String): Result<Unit> = runCatching {
         check(!_state.value.inParty) { "Leave the current party before changing servers." }
         val normalized = normalizeServerUrl(value).getOrThrow()
         persistence.saveString(KEY_SERVER, normalized)
         _customServer.value = normalized
-        if (_automaticHealthCheck.value) refreshServerHealth(automatic = true)
-        else {
-            healthJob?.cancel()
-            _serverStatus.value = ServerStatus()
-        }
+        _serverStatus.value = ServerStatus()
     }
 
     /** Canonicalises a user-entered server without ever exposing the build's default address. */
@@ -262,18 +239,20 @@ internal object DesktopListenTogether {
             .trimEnd('/')
     }
 
-    fun refreshServerHealth() = refreshServerHealth(automatic = false)
-
-    @Synchronized
-    private fun refreshServerHealth(automatic: Boolean) {
-        if (automatic && !_automaticHealthCheck.value) return
-        healthJob?.cancel()
-        automaticProbe = automatic
-        _serverStatus.value = ServerStatus(Health.CHECKING)
-        healthJob = scope.launch { resolveIdleServer(forceProbe = true) }
+    /** Called from the open dialog, so closing it cancels the check. */
+    suspend fun wakeServer() {
+        val custom = _customServer.value
+        val server = custom.ifBlank { DEFAULT_SERVER }
+        if (server.isBlank()) return
+        val status = awaitPartyServer(
+            probe = { probeHealth(server, CUSTOM_SERVER_TIMEOUT_MS, logFailure = false) },
+            progress = { elapsed -> _serverStatus.value = ServerStatus(Health.CHECKING, elapsedSeconds = elapsed) },
+        )
+        if (status.health == Health.ONLINE) effectiveIdleServerBase = server
+        _serverStatus.value = status
     }
 
-    fun nickname(): String = persistence.string(KEY_NICKNAME)
+    fun nickname(): String = persistence.string(KEY_NICKNAME).ifBlank { identity("")?.name.orEmpty() }
 
     fun setNickname(value: String) = persistence.saveString(KEY_NICKNAME, value.trim().take(80))
 
@@ -801,7 +780,7 @@ internal object DesktopListenTogether {
         return DEFAULT_SERVER
     }
 
-    private suspend fun probeHealth(server: String, timeoutMs: Long): Pair<Boolean, Long> {
+    private suspend fun probeHealth(server: String, timeoutMs: Long, logFailure: Boolean = true): Pair<Boolean, Long> {
         val started = clock.nowMs()
         val online = runCatching {
             val response = http.get("$server/healthz") {
@@ -810,7 +789,7 @@ internal object DesktopListenTogether {
             response.status.isSuccess() && response.bodyAsText().contains(HEALTH_OK)
         }.getOrElse { failure ->
             if (failure is CancellationException) throw failure
-            DesktopTrackLog.log("listen together: health check failed: ${redact(failure.message)}")
+            if (logFailure) DesktopTrackLog.log("listen together: health check failed: ${redact(failure.message)}")
             false
         }
         currentCoroutineContext().ensureActive()
@@ -898,7 +877,6 @@ internal object DesktopListenTogether {
     private const val KEY_TOKEN = "listen_together_token"
     private const val KEY_DEVICE = "listen_together_device"
     private const val KEY_NICKNAME = "listen_together_nickname"
-    private const val KEY_AUTO_HEALTH = "listen_together_auto_health"
     private const val KEY_ACTIVE_SERVER = "listen_together_active_server"
     private const val KEY_KICKED = "listen_together_kicked_until"
     private const val SERVER_PLACEHOLDER = "<party server>"

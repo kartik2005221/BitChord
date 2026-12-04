@@ -13,6 +13,14 @@
     <string name="d_addon_url">Addon URL</string>
     <string name="d_an_addon_server">An addon server — BitChord asks it over plain HTTP and runs no code from it. A compatible module index also works and is stored as one.</string>
     <string name="d_animated_canvas">Animated canvas</string>
+    <string name="show_total_duration">Show total duration</string>
+    <string name="show_total_duration_subtitle">Show the track length beside elapsed time</string>
+    <string name="hide_lyrics_preview">Hide Lyrics Preview</string>
+    <string name="hide_lyrics_preview_subtitle">Hide the preview on the player and Details panel</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">Show Spotify clips in Now Playing Details when Animated canvas is on</string>
+    <string name="d_reduce_animation">Reduce animation</string>
+    <string name="d_reduce_animation_subtitle">Use less motion in the player and desktop interface</string>
     <string name="d_artists_songs_albums_playlists">Artists, songs, albums, playlists</string>
     <string name="d_autoplay_wont_suggest_a_song_already_played_or_suggested">AutoPlay won’t suggest a song already played or suggested this session</string>
     <string name="d_available_offline">Available offline</string>

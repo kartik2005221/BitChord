@@ -26,6 +26,7 @@ import com.music.bitchord.ui.player.OutputFormatUi
 import com.music.bitchord.ui.player.PartyUi
 import com.music.bitchord.ui.player.PlayerHost
 import com.music.bitchord.ui.player.PlayerSettingsSource
+import com.music.bitchord.ui.player.PlayerStillSource
 import com.music.bitchord.ui.player.SystemVolume
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,7 @@ import java.util.Locale
  * pieces of live state it owns ([volumeLevel], [pipelineDialog]) up to date.
  */
 internal object DesktopPlayerHost : PlayerHost {
+    override val transportPressFeedback = true
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val settings: DesktopPlayerSettings = DesktopPlayerSettings
@@ -61,6 +63,7 @@ internal object DesktopPlayerHost : PlayerHost {
         set(value) { DesktopMusicVideo.speed = value }
     override val musicVideoSupported = true
     override val musicVideoEnabled = DesktopVideoBeta.enabled
+    override val wrapTrackTitle = true
     override val musicVideoFullscreen = DesktopWindowMode.fullScreen
     override fun setMusicVideoFullscreen(fullscreen: Boolean) {
         if (fullscreen != DesktopWindowMode.fullScreen.value) DesktopWindowMode.toggle()
@@ -89,6 +92,9 @@ internal object DesktopPlayerHost : PlayerHost {
     // Local files carry their art on the row already; there is no remote store to ask.
     @Composable
     override fun rememberRemoteArtworkUrl(song: Song?): String? = song?.thumbnailUrl
+
+    override fun playerStillSources(song: Song, artworkUrl: String?, size: Int): List<PlayerStillSource> =
+        desktopPlayerStillSources(song, artworkUrl, size)
 
     /** The player's volume, 0..1, as the window holds it. */
     val volumeLevel = MutableStateFlow(1f)
@@ -203,8 +209,11 @@ internal object DesktopPlayerHost : PlayerHost {
  */
 internal object DesktopPlayerSettings : PlayerSettingsSource {
     private val persistence by lazy { DesktopPersistence() }
+    val options = DesktopPlayerOptions(persistence)
 
     override val animatedCanvas = MutableStateFlow(true)
+    override val showTotalDuration = options.showTotalDuration
+    override val hideLyricsPreview = options.hideLyricsPreview
     override val audioQualityCellular = MutableStateFlow(AudioQuality.LOSSLESS)
     override val audioQualityWifi = MutableStateFlow(AudioQuality.LOSSLESS)
     // The appearance setting routed into the player, exactly as hideVolumeBar is.

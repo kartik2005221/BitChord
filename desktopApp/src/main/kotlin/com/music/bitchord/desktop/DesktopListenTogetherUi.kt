@@ -63,6 +63,7 @@ import com.music.bitchord.data.listentogether.JamInvite
 import com.music.bitchord.data.listentogether.PartyActivity
 import com.music.bitchord.data.listentogether.PartyMember
 import com.music.bitchord.data.listentogether.PartyPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,6 +84,16 @@ internal fun DesktopListenTogetherDialog(autoplayEnabled: Boolean, onDismiss: ()
     var preview by remember { mutableStateOf<PartyPreview?>(null) }
     var busy by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var wakeJob by remember { mutableStateOf<Job?>(null) }
+
+    fun testServer() {
+        wakeJob?.cancel()
+        wakeJob = scope.launch { DesktopListenTogether.wakeServer() }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!state.inParty) testServer()
+    }
 
     LaunchedEffect(server) {
         if (serverDraft == server || serverDraft.isBlank()) serverDraft = server
@@ -149,7 +160,8 @@ internal fun DesktopListenTogetherDialog(autoplayEnabled: Boolean, onDismiss: ()
                 )
                 else -> PartyLanding(
                     signedIn = DesktopListenTogether.canJoin(),
-                    enabled = DesktopListenTogether.canJoin() && DesktopListenTogether.hasServer,
+                    enabled = DesktopListenTogether.canJoin() && DesktopListenTogether.hasServer &&
+                        serverStatus.health != DesktopListenTogether.Health.OFFLINE,
                     avatarUrl = DesktopListenTogether.myAvatarUrl(),
                     nickname = nickname,
                     onNicknameChange = {
@@ -172,31 +184,50 @@ internal fun DesktopListenTogetherDialog(autoplayEnabled: Boolean, onDismiss: ()
                         DesktopListenTogether.normalizeServerUrl(serverDraft)
                             .onSuccess { normalized ->
                                 DesktopListenTogether.setCustomServerUrl(normalized)
-                                    .onSuccess { serverDraft = normalized }
+                                    .onSuccess {
+                                        wakeJob?.cancel()
+                                        serverDraft = normalized
+                                    }
                                     .onFailure { localError = it.message }
                             }
                             .onFailure { localError = it.message }
                     },
-                    onRefreshServer = DesktopListenTogether::refreshServerHealth,
+                    onRefreshServer = ::testServer,
                     busy = busy,
                     error = localError ?: state.error,
                     onCreate = {
                         busy = true
                         localError = null
                         scope.launch {
-                            DesktopListenTogether.createParty(nickname, maxMembers, autoplayEnabled)
-                                .onFailure { localError = it.message }
-                            busy = false
+                            try {
+                                wakeJob?.join()
+                                if (DesktopListenTogether.serverStatus.value.health == DesktopListenTogether.Health.OFFLINE) {
+                                    localError = "Couldn't reach the party server."
+                                } else {
+                                    DesktopListenTogether.createParty(nickname, maxMembers, autoplayEnabled)
+                                        .onFailure { localError = it.message }
+                                }
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                     onPreview = {
                         busy = true
                         localError = null
                         scope.launch {
-                            DesktopListenTogether.previewParty(code)
-                                .onSuccess { preview = it }
-                                .onFailure { localError = it.message }
-                            busy = false
+                            try {
+                                wakeJob?.join()
+                                if (DesktopListenTogether.serverStatus.value.health == DesktopListenTogether.Health.OFFLINE) {
+                                    localError = "Couldn't reach the party server."
+                                } else {
+                                    DesktopListenTogether.previewParty(code)
+                                        .onSuccess { preview = it }
+                                        .onFailure { localError = it.message }
+                                }
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                 )
@@ -633,7 +664,8 @@ private fun connectionLine(state: DesktopListenTogether.State): String = when {
 
 private fun serverStatusLine(status: DesktopListenTogether.ServerStatus): String = when {
     status.health == DesktopListenTogether.Health.UNCHECKED -> "Party server has not been tested"
-    status.health == DesktopListenTogether.Health.CHECKING -> "Checking the party server…"
+    status.health == DesktopListenTogether.Health.CHECKING ->
+        "Waking up the party server… ${status.elapsedSeconds} / 60 s"
     status.health == DesktopListenTogether.Health.OFFLINE -> "Party server is offline"
     status.isFallback -> "Custom server is offline · built-in server online · ${status.latencyMs} ms"
     else -> "Party server online · ${status.latencyMs} ms"

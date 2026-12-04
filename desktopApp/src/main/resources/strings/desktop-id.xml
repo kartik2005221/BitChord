@@ -96,4 +96,12 @@
     <string name="d_off">Mati</string>
     <string name="d_ui_scale">Skala antarmuka</string>
     <string name="d_ui_scale_subtitle">Perbesar atau perkecil teks, tombol, dan panel di seluruh BitChord.</string>
+    <string name="show_total_duration">Tampilkan durasi total</string>
+    <string name="show_total_duration_subtitle">Tampilkan panjang lagu di samping waktu berjalan</string>
+    <string name="hide_lyrics_preview">Sembunyikan pratinjau lirik</string>
+    <string name="hide_lyrics_preview_subtitle">Sembunyikan pratinjau di pemutar dan panel Detail</string>
+    <string name="spotify_canvas">Spotify Canvas</string>
+    <string name="spotify_canvas_subtitle">Tampilkan klip Spotify di detail pemutaran saat sampul animasi aktif</string>
+    <string name="d_reduce_animation">Kurangi animasi</string>
+    <string name="d_reduce_animation_subtitle">Kurangi gerakan di pemutar dan antarmuka desktop</string>
 </resources>

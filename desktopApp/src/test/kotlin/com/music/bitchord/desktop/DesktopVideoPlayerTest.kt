@@ -18,26 +18,54 @@ import com.music.bitchord.ui.player.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopVideoPlayerTest {
     @Test fun realPlayerUsesOneFullscreenControlAndNoLyricsAcrossReopen() = verify(1440, 900, true)
     @Test fun compactPlayerRetainsDesktopWatchView() = verify(800, 560, false)
 
-    private fun verify(width: Int, height: Int, export: Boolean) = runDesktopComposeUiTest(width = width, height = height) {
+    @Test fun widescreenStillSurvivesSourceGapButClearsOnPrivacyAndTrackChange() {
+        val fixture = File.createTempFile("bit-chord-wide-still", ".png")
+        try {
+            val image = BufferedImage(900, 250, BufferedImage.TYPE_INT_RGB)
+            for (y in 0 until image.height) for (x in 0 until image.width) {
+                image.setRGB(x, y, when {
+                    x < 90 -> Color.Red.toArgb()
+                    x >= 810 -> Color.Blue.toArgb()
+                    else -> Color.Green.toArgb()
+                })
+            }
+            ImageIO.write(image, "png", fixture)
+            verify(1024, 640, export = false, stillUrl = fixture.toURI().toString())
+        } finally {
+            fixture.delete()
+        }
+    }
+
+    private fun verify(width: Int, height: Int, export: Boolean, stillUrl: String? = null) =
+        runDesktopComposeUiTest(width = width, height = height) {
         var canvasCalls = 0
         val beta = MutableStateFlow(true)
+        val privacy = MutableStateFlow(false)
         val host = object : PlayerHost by DesktopPlayerHost {
             override val musicVideoEnabled = beta
             override val settings = object : PlayerSettingsSource by DesktopPlayerSettings {
                 override val reduceAnimation = MutableStateFlow(true)
                 override val reduceDynamicBlur = MutableStateFlow(true)
+                override val playerArtworkPrivacy = privacy
+                override val hideVideoForArtworkPrivacy = privacy
             }
             override suspend fun canvasFor(song: Song): com.music.bitchord.data.canvas.CanvasArtwork? { canvasCalls++; return null }
-            @Composable override fun rememberRemoteArtworkUrl(song: Song?): String? = null
+            @Composable override fun rememberRemoteArtworkUrl(song: Song?): String? = song?.thumbnailUrl
             @Composable override fun MusicVideo(videoId: String, fit: Boolean, onRenderedChanged: (Boolean) -> Unit, modifier: Modifier) {
-                LaunchedEffect(videoId) { onRenderedChanged(true) }
-                Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF38444F), Color(0xFF66554B)))))
+                if (stillUrl == null) {
+                    LaunchedEffect(videoId) { onRenderedChanged(true) }
+                    Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF38444F), Color(0xFF66554B)))))
+                }
             }
         }
         PlayerPlatform.install(host)
@@ -45,13 +73,14 @@ class DesktopVideoPlayerTest {
         val visible = mutableStateOf(true)
         // Unmount the real player before the coroutine test scope finishes.
         val mounted = mutableStateOf(true)
-        val song = Song("preview", "NAIF — Karena Kamu Cuma Satu", "NAIFband Indonesia", null, isVideo = true)
+        val song = Song("preview", "NAIF — Karena Kamu Cuma Satu", "NAIFband Indonesia", stillUrl, isVideo = true)
+        val selected = mutableStateOf(song)
         val songs = listOf(song, song.copy(videoId = "next", title = "Next music video"))
         try {
             setContent {
                 if (mounted.value) MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
                     DesktopPlayerSheet(visible.value, onDismiss = { visible.value = false }, dragToDismiss = false) { width, height ->
-                        NowPlayingScreen(song = song, isPlaying = false, isLoading = false,
+                        NowPlayingScreen(song = selected.value, isPlaying = false, isLoading = false,
                             position = remember { PlaybackPosition().apply { report(28_000) } }, durationMs = 240_000,
                             audioVersionSwitching = false, qualityUpgraded = false,
                             queue = songs, queueIndex = 0, hasPrevious = false, hasNext = true,
@@ -74,7 +103,28 @@ class DesktopVideoPlayerTest {
             onAllNodesWithContentDescription("Toggle fullscreen").assertCountEquals(1)
             onNodeWithContentDescription("Fullscreen").assertDoesNotExist()
             // Validate the real player on compact sizes. The wide test owns lifecycle stress.
-            onNodeWithTag("desktop-video-stage").assertIsDisplayed()
+            val stage = onNodeWithTag("desktop-video-stage").assertIsDisplayed()
+            if (stillUrl != null) {
+                fun hasWideEdges(): Boolean {
+                    val pixels = stage.captureToImage().toPixelMap()
+                    val left = pixels[pixels.width / 20, pixels.height / 2]
+                    val right = pixels[pixels.width * 19 / 20, pixels.height / 2]
+                    return left.red > .8f && left.blue < .2f && right.blue > .8f && right.red < .2f
+                }
+                waitUntil(timeoutMillis = 10_000) { hasWideEdges() }
+                runOnIdle { selected.value = song.copy(videoId = "upgraded", queueEntryId = "entry") }
+                waitUntil(timeoutMillis = 10_000) { hasWideEdges() }
+                runOnIdle { selected.value = selected.value.copy(videoId = "upgraded-again", thumbnailUrl = null) }
+                assertTrue(hasWideEdges(), "The same occurrence keeps its decoded still through a source upgrade")
+                runOnIdle { privacy.value = true }
+                assertTrue(!hasWideEdges(), "Privacy must discard the old sharp still")
+                runOnIdle { privacy.value = false }
+                assertTrue(!hasWideEdges(), "Turning privacy off must not revive an old still with no current artwork")
+                runOnIdle { selected.value = song }
+                waitUntil(timeoutMillis = 10_000) { hasWideEdges() }
+                runOnIdle { selected.value = songs[1].copy(thumbnailUrl = null) }
+                assertTrue(!hasWideEdges(), "An unrelated track must never inherit the old still")
+            }
             if (export) {
                 val bitmap = onRoot().captureToImage()
                 val pixels = bitmap.toPixelMap()
