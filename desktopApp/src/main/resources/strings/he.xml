@@ -690,4 +690,7 @@
     <string name="listen_together_open">להאזין ביחד</string>
     <string name="listen_together_open_count">מאזינים ביחד · %1$d</string>
     <string name="miscellaneous_footer">כשמופעל, סגירת האפליקציה ממסך האפליקציות האחרונות תעצור גם את השמעת המוזיקה.</string>
+    <string name="radio">רדיו</string>
+    <string name="mixes_none">עדיין אין מיקסים. המשיכו להאזין ו-YouTube Music ייצור עבורכם מיקסים.</string>
+    <string name="mixes_yours">המיקסים שלך</string>
 </resources>

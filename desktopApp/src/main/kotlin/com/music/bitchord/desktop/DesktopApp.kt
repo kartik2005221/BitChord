@@ -511,6 +511,7 @@ internal fun desktopTypography(mode: DesktopFontMode = DesktopFontSettings.mode)
 internal enum class DesktopDestination(val id: String, val label: String) {
     LISTEN_NOW("listen-now", "Home"),
     NEW("new", "New"),
+    RADIO("radio", "Radio"),
     EXPLORE("explore", "Explore"),
     LIBRARY("library", "Library"),
     SPOTIFY("spotify", "Spotify"),
@@ -1081,6 +1082,35 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
     val youtubeSourceEnabled = sourceConfigs.any {
         it.kind == DesktopSourceKind.YOUTUBE && it.enabled
     }
+    val radioScope = if (youtubeSignedIn && DesktopYouTubeAuth.isSignedIn && youtubeSourceEnabled) {
+        Triple(activeAccountId, activeProfileId, DesktopYouTubeAuth.sessionGeneration)
+    } else null
+    val chosenLanguage by DesktopStrings.language.collectAsState()
+    val radioLanguage = remember(chosenLanguage) { DesktopStrings.resolvedTag() }
+    var radioReloads by remember { mutableStateOf(0) }
+    var radioState by remember(radioScope, sessionRevision, radioLanguage, radioReloads) {
+        mutableStateOf<UiState<List<DesktopRadioSection>>>(UiState.Loading)
+    }
+    val radioListState = remember(radioScope, radioLanguage) { LazyListState() }
+    fun radioAccountIsCurrent(): Boolean =
+        radioScope != null && DesktopYouTubeAuth.isSignedIn && radioScope == Triple(
+            DesktopAccounts.activeAccountId(), DesktopAccounts.activeProfileId(), DesktopYouTubeAuth.sessionGeneration,
+        )
+    LaunchedEffect(destination, radioScope, sessionRevision, radioLanguage, radioReloads) {
+        if (destination != DesktopDestination.RADIO || radioScope == null || radioState !is UiState.Loading) {
+            return@LaunchedEffect
+        }
+        val revision = sessionRevision
+        val reload = radioReloads
+        loadDesktopRadio(
+            language = radioLanguage,
+            isCurrent = {
+                destination == DesktopDestination.RADIO && radioAccountIsCurrent() &&
+                    revision == sessionRevision && reload == radioReloads
+            },
+            request = YtMusicRepository::mixedForYou,
+        )?.let { radioState = it }
+    }
     var sleepTimerFadeOut by remember { mutableStateOf(persistence.boolean("sleep_timer_fade_out", true)) }
     fun setSleepTimerFadeOut(enabled: Boolean) {
         sleepTimerFadeOut = enabled
@@ -1302,6 +1332,25 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
         }
         preShuffleOrder = if (shuffle) built.timeline.map(DesktopQueue::orderKey) else emptyList()
         playCurrent()
+    }
+
+    fun playRadioPreview(collection: DesktopCollection, shuffled: Boolean) {
+        if (!radioAccountIsCurrent() || collection.songs.isEmpty() || partyTrackChangeBlocked()) return
+        val source = collectionSource(collection)
+        val tracks = collection.songs.map { canonicalSong(it).withSource(source) }
+        val ordered = if (shuffled) tracks.shuffled() else tracks
+        liveQueue = if (DesktopListenTogether.state.value.inParty) {
+            DesktopQueue(partyPlaybackQueue(ordered.first()), index = 0)
+        } else DesktopQueue.startingAt(ordered, 0)
+        preShuffleOrder = if (shuffle) tracks.map(DesktopQueue::orderKey) else emptyList()
+        playCurrent()
+    }
+
+    fun saveRadioPreview(collection: DesktopCollection) {
+        if (!radioAccountIsCurrent()) return
+        playlists = playlists + DesktopPlaylist(title = collection.title, songs = collection.songs)
+        persistence.savePlaylists(playlists)
+        DesktopPlayerHost.showMessage("Saved ${collection.title} as a local playlist")
     }
 
     /**
@@ -4805,6 +4854,8 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                 newState = UiState.Loading
                 newReloads++
             }
+        destination == DesktopDestination.RADIO && radioScope != null ->
+            DesktopPageRefresh(radioState is UiState.Loading) { radioReloads++ }
         (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE) &&
             selectedMoodGenre != null -> if (youtubeSourceEnabled) {
                 DesktopPageRefresh(moodGenreShelves is UiState.Loading) {
@@ -6525,6 +6576,19 @@ internal fun BitChordDesktopApp(welcomeLaunch: DesktopWelcomeOnboarding.Launch, 
                             leadHero = false,
                             onShelfOpen = ::openShelfDestination,
                         )
+                        destination == DesktopDestination.RADIO -> DesktopRadioPage(
+                            youtubeEnabled = youtubeSourceEnabled,
+                            signedIn = radioScope != null,
+                            state = radioState,
+                            listState = radioListState,
+                            onSignIn = { overlays.signIn = true },
+                            onRefresh = { radioReloads++ },
+                            accountKey = radioScope,
+                            loadPreview = { item -> DesktopSearchClient.browse(item.browseId, item) },
+                            onPlayPreview = ::playRadioPreview,
+                            onSavePreview = ::saveRadioPreview,
+                            contentPadding = sharedPagePadding,
+                        )
                         destination == DesktopDestination.NEW -> DesktopNewPage(
                             state = newState,
                             listState = newListState,
@@ -7410,6 +7474,12 @@ internal fun DesktopSidebar(
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.New, "New", sectionSelected && destination == DesktopDestination.NEW, collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.NEW)
                         }
+                        DesktopSidebarItem(
+                            DesktopPrimaryNavigationIcons.Radio, DesktopStrings["radio", "Radio"],
+                            sectionSelected && destination == DesktopDestination.RADIO, collapsed = collapsed,
+                        ) {
+                            onDestinationSelected(DesktopDestination.RADIO)
+                        }
                         DesktopSidebarItem(DesktopPrimaryNavigationIcons.Search, "Search",
                             sectionSelected && (destination == DesktopDestination.SEARCH || destination == DesktopDestination.EXPLORE), collapsed = collapsed) {
                             onDestinationSelected(DesktopDestination.SEARCH)
@@ -7738,6 +7808,7 @@ private fun DesktopFloatingNavigation(
     val tabs = listOf(
         DesktopDestination.LISTEN_NOW to (DesktopPrimaryNavigationIcons.Home to "Home"),
         DesktopDestination.NEW to (DesktopPrimaryNavigationIcons.New to "New"),
+        DesktopDestination.RADIO to (DesktopPrimaryNavigationIcons.Radio to DesktopStrings["radio", "Radio"]),
         DesktopDestination.SEARCH to (DesktopPrimaryNavigationIcons.Search to "Search"),
         DesktopDestination.LIBRARY to (DesktopPrimaryNavigationIcons.Library to "Library"),
     )
@@ -11563,16 +11634,17 @@ private fun TrackAnalysisState.label(): String = when (this) {
 }
 
 @Composable
-private fun DesktopShelf(
+internal fun DesktopShelf(
     shelf: HomeShelf,
     onItemClick: (ShelfItem, String?) -> Unit,
     gutter: Dp = DesktopPageGutter,
+    onItemPlay: ((ShelfItem) -> Unit)? = null,
 ) {
     Column {
         SectionTitle(shelf.title, shelf.subtitle, gutter)
         DesktopScrollableRow(gutter = gutter) {
             items(shelf.items, key = { it.videoId ?: it.browseId ?: it.title }) { item ->
-                DesktopShelfCard(item) { onItemClick(it, shelf.title) }
+                DesktopShelfCard(item, onItemPlay) { onItemClick(it, shelf.title) }
             }
         }
     }
@@ -11696,7 +11768,11 @@ internal fun BoxScope.DesktopShelfArrow(
 }
 
 @Composable
-internal fun DesktopShelfCard(item: ShelfItem, onClick: (ShelfItem) -> Unit) {
+internal fun DesktopShelfCard(
+    item: ShelfItem,
+    onPlay: ((ShelfItem) -> Unit)? = null,
+    onClick: (ShelfItem) -> Unit,
+) {
     val width = if (item.isVideo) 252.dp else 158.dp
     val shape = RoundedCornerShape(12.dp)
     val artworkHoverInteraction = remember { MutableInteractionSource() }
@@ -11725,6 +11801,15 @@ internal fun DesktopShelfCard(item: ShelfItem, onClick: (ShelfItem) -> Unit) {
                 hoverMode = ArtworkHoverMode.DARKEN_ONLY,
                 hovered = artworkHovered,
             )
+            if (onPlay != null && artworkHovered) {
+                IconButton(
+                    onClick = { onPlay(item) },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        .background(DesktopAccent, CircleShape),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, "Play ${item.title}", tint = DesktopOnAccent)
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text(

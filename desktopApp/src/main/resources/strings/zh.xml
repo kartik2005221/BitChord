@@ -668,4 +668,7 @@
     <string name="listen_together_open">一起听</string>
     <string name="listen_together_open_count">一起听 · %1$d</string>
     <string name="miscellaneous_footer">启用后，从最近任务界面关闭应用也会停止音乐播放。</string>
+    <string name="radio">电台</string>
+    <string name="mixes_none">暂无混音。继续收听，YouTube Music 会为你生成混音。</string>
+    <string name="mixes_yours">你的混音</string>
 </resources>

@@ -854,4 +854,11 @@
     <string name="listen_together_open_count">Listening together · %1$d</string>
     <string name="miscellaneous_footer">When enabled, closing the app from the recent apps screen will also stop music playback.</string>
     <string name="translate">Translate</string>
+    <string name="radio">Radio</string>
+    <string name="mixes_none">No mixes yet. Keep listening and YouTube Music will make some for you.</string>
+    <string name="mixes_yours">Your Mixes</string>
+    <string name="d_radio_named_mixes">Named mixes</string>
+    <string name="d_radio_sign_in">Sign in to YouTube Music to see your mixes.</string>
+    <string name="d_radio_loading">Loading mixes…</string>
+    <string name="d_radio_load_failed">Could not load your mixes.</string>
 </resources>

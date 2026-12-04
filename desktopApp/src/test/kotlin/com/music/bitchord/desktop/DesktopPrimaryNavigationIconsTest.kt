@@ -10,6 +10,7 @@ class DesktopPrimaryNavigationIconsTest {
     fun `all primary desktop destinations share exact mobile tab vectors`() {
         assertSame(BitChordIcons.Home, DesktopPrimaryNavigationIcons.Home)
         assertSame(BitChordIcons.TabExplore, DesktopPrimaryNavigationIcons.New)
+        assertSame(BitChordIcons.TabRadio, DesktopPrimaryNavigationIcons.Radio)
         assertSame(BitChordIcons.TabSearch, DesktopPrimaryNavigationIcons.Search)
         assertSame(BitChordIcons.TabLibrary, DesktopPrimaryNavigationIcons.Library)
     }

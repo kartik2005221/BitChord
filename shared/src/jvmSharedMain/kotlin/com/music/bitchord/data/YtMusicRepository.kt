@@ -1147,9 +1147,9 @@ object YtMusicRepository {
      * cards as a shelf, but not always on its first page; this is the page
      * that shelf's More opens, and it answers in one request.
      */
-    suspend fun mixedForYou(): Result<List<ShelfItem>> = call("mixedForYou") {
+    suspend fun mixedForYou(language: String? = null): Result<List<ShelfItem>> = call("mixedForYou") {
         if (Innertube.cookie == null) return@call emptyList()
-        InnertubeParser.parseTwoRowItemsDeep(Innertube.browse("FEmusic_mixed_for_you"))
+        InnertubeParser.parseTwoRowItemsDeep(Innertube.browse("FEmusic_mixed_for_you", language = language))
     }
 
     /**

@@ -36,7 +36,12 @@ class Pointer(menu.NativeInput):
 
 
 def local_pin_y(shot):
-    ys = [y for y in range(410, 640) if shot.getpixel((65, y)) == menu.MAGENTA]
+    def is_fixture_magenta(y):
+        red, green, blue = shot.getpixel((65, y))[:3]
+        return red - green > 55 and red - blue > 35 and blue - green > 25
+
+    # The scroll fade and drag highlight tint the fixture artwork in the rail.
+    ys = [y for y in range(410, 675) if is_fixture_magenta(y)]
     return (ys[0] + ys[-1]) // 2 if len(ys) > 8 else None
 
 
@@ -118,7 +123,7 @@ def exercise(launcher, output, collapsed):
             app_x = 110 if collapsed else 255
             title = lambda shot, name: has_text(shot, (app_x, 14, app_x + 365, 65), name)
             detail = lambda shot: has_text(shot, (app_x, 80, app_x + 900, 345), "Fixture Local Playlist")
-            downloads_button = (65, 413) if collapsed else (119, 312)
+            downloads_button = (65, 455) if collapsed else (119, 344)
             home_marker = (43, 184) if collapsed else (52, 133)
             downloads_marker = (43, downloads_button[1]) if collapsed else (52, downloads_button[1])
             pin_probe = (43, current_y) if collapsed else (81, current_y + 15)
