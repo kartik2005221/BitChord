@@ -990,6 +990,8 @@ class DesktopPlaybackEngine internal constructor(
     /** One widener per side of a mix, because widening is a property of a track. */
     private var spatial: DesktopSpatialAudio? = null
     private var spatialIncoming: DesktopSpatialAudio? = null
+    private val spatialLimiter = DesktopSpatialLimiter()
+    private var spatialAppliedInBlock = false
 
     /**
      * One equaliser over each side of a mix, matching Android's per-player pair.
@@ -1227,7 +1229,11 @@ class DesktopPlaybackEngine internal constructor(
                 skippedUs = skippedFrames.coerceAtLeast(0L) * 1_000_000.0 / rate * deck,
             )
         }
-        if (count > 0) track.trace?.mark("pcm")
+        if (count > 0) {
+            spatialLimiter.process(samples, count, spatialAppliedInBlock)
+            track.trace?.mark("pcm")
+        }
+        spatialAppliedInBlock = false
         // A timer can pause while this block is being processed. Read the pause state
         // after the gain so restoring the multiplier cannot make a late block audible.
         val outputGain = volume * sleepTimerGain
@@ -1586,6 +1592,7 @@ class DesktopPlaybackEngine internal constructor(
     private fun widen(widener: DesktopSpatialAudio?, track: Track, samples: FloatArray, count: Int) {
         val processor = widener ?: return
         processor.enabled = spatialEnabled && !track.stream.isDolbyAtmos
+        if (processor.enabled && processor.applies && count > 0) spatialAppliedInBlock = true
         processor.process(samples, count)
     }
 
@@ -2037,6 +2044,8 @@ class DesktopPlaybackEngine internal constructor(
         speedProcessor = DesktopAudioSpeed(sink.format.channels, sink.format.sampleRate)
         spatial = DesktopSpatialAudio(sink.format.channels, sink.format.sampleRate)
         spatialIncoming = DesktopSpatialAudio(sink.format.channels, sink.format.sampleRate)
+        spatialLimiter.configure(sink.format.sampleRate)
+        spatialAppliedInBlock = false
         equalizer.configure(sink.format.channels, sink.format.sampleRate)
         equalizerIncoming.configure(sink.format.channels, sink.format.sampleRate)
         silence = DesktopSilenceSkipper(sink.format.channels, sink.format.sampleRate)
@@ -2074,6 +2083,8 @@ class DesktopPlaybackEngine internal constructor(
         speedProcessor = DesktopAudioSpeed(sink.format.channels, sink.format.sampleRate)
         spatial = DesktopSpatialAudio(sink.format.channels, sink.format.sampleRate)
         spatialIncoming = DesktopSpatialAudio(sink.format.channels, sink.format.sampleRate)
+        spatialLimiter.configure(sink.format.sampleRate)
+        spatialAppliedInBlock = false
         equalizer.configure(sink.format.channels, sink.format.sampleRate)
         equalizerIncoming.configure(sink.format.channels, sink.format.sampleRate)
         silence = DesktopSilenceSkipper(sink.format.channels, sink.format.sampleRate)
