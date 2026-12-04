@@ -33,3 +33,18 @@ The following work is scheduled for Part A after the beta.2 cut, per the maintai
 | Compare Home-feed album and artist actions, review updater differences, record Monochrome risks | Not done | Reference review requested after beta.1. Monochrome implementation is on hold. |
 | New casting transport, native AC-4 and OS file associations | Declined | Deferred by agreement at Gate A0. [Upstream port](UPSTREAM_PORT.md) |
 | Rewrite the app and start Part B | Declined | The rewrite remains undecided. Part B requires Gate A approval. The docked player design and Settings reference belong there. [Decisions](DECISIONS.md) |
+
+## Follow-up after beta.2
+
+The table above records the beta.1 audit. The current status of those gaps is below.
+
+| Request | Current status | Evidence |
+| --- | --- | --- |
+| Fold About into the Settings index | Done and in beta.2 | The published AppImage shows the version and update switch on the Settings index. The separate About row is gone. Searches for updater logs, developer and automatic updates find the footer content. [#45](https://github.com/kartik2005221/BitChord/pull/45) · [Settings evidence](https://github.com/kartik2005221/BitChord/pull/54) |
+| Verify both betas | Not done | Checksums, version labels and prerelease flags passed. The stricter fresh-profile check found attempts to resolve YouTube hosts on startup. [Verification record](https://github.com/kartik2005221/BitChord/pull/54) |
+| Player settings, liked downloads, Radio and spatial limiter | Done but not released | The changes are in [#51](https://github.com/kartik2005221/BitChord/pull/51), [#52](https://github.com/kartik2005221/BitChord/pull/52), [#49](https://github.com/kartik2005221/BitChord/pull/49) and [#50](https://github.com/kartik2005221/BitChord/pull/50). Sequential integration and Fedora retest are pending. |
+| Lazy AutoMix | Declined | Matched installer tests save about 6.6%. Eager bundling keeps offline first use and avoids adding a model download and its failure modes. [Measurements](UPSTREAM_PORT.md) |
+| Remove retired providers, rename the lyrics preview action, queue scrobbles and verify update bytes | Done but not released | [#46](https://github.com/kartik2005221/BitChord/pull/46), [#47](https://github.com/kartik2005221/BitChord/pull/47), [#48](https://github.com/kartik2005221/BitChord/pull/48). The ListenBrainz ambiguity and install limits are recorded in [scrobbles](OFFLINE_SCROBBLES.md) and [update integrity](UPDATE_INTEGRITY.md). |
+| Compare Home-feed actions and updaters and document Monochrome risks | Done but not released | [Reference review](DECEMBER_PORT_REFERENCES.md). Home song actions depend on links supplied by the feed. Monochrome implementation remains on hold. |
+| Fix the combined launch crash and run a packaged launch check after every merge | Not done | The combined AppImage starts with the overlay fix. The permanent launch check is in progress. [#53](https://github.com/kartik2005221/BitChord/pull/53) |
+| Now Playing title, sound-server output and Listen Together wake-up | Not done | Requested after beta.2. Fedora screenshots document the title clipping, eleven audio entries and the offline dialog. [Screenshot intake](SCREENSHOT_INTAKE.md) |
