@@ -21,6 +21,7 @@ Master has the launch gate, the beta verification, the quiet welcome fix, the wr
 | [#43 Artwork](https://github.com/kartik2005221/BitChord/pull/43) | `cf7a5000` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47390260185) |
 | [#42 Lyrics presentation](https://github.com/kartik2005221/BitChord/pull/42) | `bffcf014` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47392314159) |
 | [#44 Lyrics data](https://github.com/kartik2005221/BitChord/pull/44) | `c91927dc` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47396357249) |
-| [#52 Liked downloads](https://github.com/kartik2005221/BitChord/pull/52) | `7037ddfb` | Pending after the 00:02 IST merge |
+| [#52 Liked downloads](https://github.com/kartik2005221/BitChord/pull/52) | `7037ddfb` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47398759291) |
+| [#49 Radio](https://github.com/kartik2005221/BitChord/pull/49) | `6340b00d` | Pending after the 00:31 IST merge |
 
-Next in order are Radio #49, and the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
+Next is the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)
