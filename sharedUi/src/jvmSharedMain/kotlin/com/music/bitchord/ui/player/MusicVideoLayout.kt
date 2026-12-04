@@ -49,19 +49,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.ui.components.thenIf
 import com.music.bitchord.ui.theme.HideSystemBars
 import kotlinx.coroutines.delay
 
@@ -79,7 +79,7 @@ private const val VIDEO_CONTROLS_IDLE_MS = 3_500L
 internal fun FullscreenVideoPlayer(
     song: Song,
     isPlaying: Boolean,
-    artRequest: ImageRequest,
+    still: (@Composable () -> Unit)? = null,
     onRenderedChanged: (Boolean) -> Unit,
     rendered: Boolean,
     onExitFullscreen: () -> Unit,
@@ -118,7 +118,10 @@ internal fun FullscreenVideoPlayer(
             ) { controlsShown = !controlsShown },
     ) {
         // Black with a spinner until the picture's first frame lands.
-        if (!rendered) VideoLoadingBackdrop(Modifier.fillMaxSize())
+        if (!rendered) {
+            if (still != null) still()
+            else VideoLoadingBackdrop(Modifier.fillMaxSize())
+        }
         MusicVideoSurface(
             videoId = song.videoId,
             fit = true,
@@ -389,5 +392,17 @@ private fun QualityRow(name: String, detail: String?, active: Boolean, onSelect:
                 )
             }
         }
+    }
+}
+
+/** The still under desktop video while its first frame is pending or privacy is active. */
+@Composable
+internal fun DesktopVideoStill(art: PlayerArtwork, privateArtwork: Boolean, privacyRadius: Dp) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (!art.loaded && !privateArtwork) VideoLoadingBackdrop(Modifier.fillMaxSize())
+        PlayerSleeveImage(
+            art,
+            Modifier.fillMaxSize().thenIf(privateArtwork) { blur(privacyRadius) },
+        )
     }
 }

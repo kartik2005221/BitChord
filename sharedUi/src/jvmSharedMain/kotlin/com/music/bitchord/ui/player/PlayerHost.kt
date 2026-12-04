@@ -88,6 +88,9 @@ interface PlayerHost {
     @Composable
     fun rememberRemoteArtworkUrl(song: Song?): String?
 
+    /** Ordered, full-size stills for platforms with a dedicated sleeve loader. */
+    fun playerStillSources(song: Song, artworkUrl: String?, size: Int): List<PlayerStillSource>? = null
+
     /** The system output level the player's volume bar drives, if it drives one. */
     val volume: SystemVolume
 
@@ -149,6 +152,9 @@ interface PlayerHost {
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
 }
+
+/** A still rendition whose decoded width can distinguish it from a provider placeholder. */
+data class PlayerStillSource(val url: String, val minimumWidth: Int = 1)
 
 private val NoCast = MutableStateFlow(CastUi())
 
