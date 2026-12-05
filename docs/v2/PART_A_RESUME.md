@@ -1,0 +1,27 @@
+# Part A resume note
+
+Section 2 comes first. The combined desktop build generated two methods above the JVM's 255 parameter-slot limit. The overlay callback in [#53](https://github.com/kartik2005221/BitChord/pull/53) reduces the combined build's largest generated method to 244 slots. The combined Linux suite passed 1,029 tests. The real combined AppImage passed the menu and sidebar pointer checks. The new launch test also reached Home, hovered the visible Home and player controls, delivered 60 seconds of PCM to a clocked test sink and paused on a real click. [Results](evidence/part-a-launch/results.json) · [Home](evidence/part-a-launch/home.png) · [Now Playing](evidence/part-a-launch/now-playing.png). The CI job is in #53 and needs a green run before the next merge. Run it on master after each merge and wait for the result before merging the next PR. Read workflow results 10–15 minutes after starting a run.
+
+Beta.2 contains the Settings index change from [#45](https://github.com/kartik2005221/BitChord/pull/45). The release verification in [#54](https://github.com/kartik2005221/BitChord/pull/54) now needs a zero-network result for both beta profiles. Optional traffic and YouTube startup traffic are separate observations. Keep v1.12.1 as Latest. The lyrics, scrobble and updater PRs [#46](https://github.com/kartik2005221/BitChord/pull/46), [#47](https://github.com/kartik2005221/BitChord/pull/47) and [#48](https://github.com/kartik2005221/BitChord/pull/48) merged before the new packaged launch requirement. Cover them in the master baseline and keep their follow-up evidence in the scrobble and update notes.
+
+Then handle the Now Playing title, sound-server output list and Listen Together startup. Fedora hardware and live account checks need the maintainer's desktop. Land the remaining Part A PRs in the requested order and stop at Gate A. Matched installer measurements put the lazy AutoMix saving at about 6.6% on Linux AppImage and Windows portable ZIP. Record the decision before Gate A. Part B begins only on an explicit request.
+
+The packaged launch gate landed in master as `5d2b2c6d`. The welcome follow-up [#56](https://github.com/kartik2005221/BitChord/pull/56) recorded zero IPv4 or IPv6 endpoint attempts during five untouched minutes in an isolated AppImage profile. Clicking **Skip For Now** opened Home and began the expected YouTube DNS requests. Live Home content remained unavailable in the test environment. [Welcome](evidence/quiet-first-launch/welcome.png) · [Home](evidence/quiet-first-launch/home.png) · [Trace excerpt](evidence/quiet-first-launch/trace-excerpt.txt)
+
+A combined local candidate built from `b7dab50e` is labeled `1.13.0-part-a-review`. The suite passed 881 desktop, 98 shared JVM and 55 shared UI tests after freeing the disk space needed for the updater fixtures and using isolated XDG state. The AppImage passed the launch, collection menus, sidebar pointer and Settings checks. Radio's final test-only change from `222b523c` uses the Compose rule supported on both desktop CI platforms and passed the focused Linux run. This candidate is for Fedora review and was neither tagged nor released. [Launch](evidence/part-a-review/launch.json) · [Menus](evidence/part-a-review/menu.json) · [Sidebar](evidence/part-a-review/sidebar.json) · [Settings](evidence/part-a-review/settings.png) · [SHA-256](evidence/part-a-review/SHA256SUMS)
+
+Master has the launch gate, the beta verification, the quiet welcome fix, the wrapped title, the sound-server list and the Listen Together wake-up fix. The packaged launch check after [#59](https://github.com/kartik2005221/BitChord/pull/59) passed at `6b76353f`. [Master run](https://github.com/kartik2005221/BitChord/actions/runs/47377634966)
+
+| Part A PR | Master commit | Packaged Linux launch and Windows |
+| --- | --- | --- |
+| [#41 Search](https://github.com/kartik2005221/BitChord/pull/41) | `d5fd668b` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47379808237) |
+| [#40 Sleep timer](https://github.com/kartik2005221/BitChord/pull/40) | `b869c013` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47381833228) |
+| [#51 Player settings](https://github.com/kartik2005221/BitChord/pull/51) | `f9611f2e` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47383929970) |
+| [#50 Spatial limiter](https://github.com/kartik2005221/BitChord/pull/50) | `de66301d` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47386078048) |
+| [#43 Artwork](https://github.com/kartik2005221/BitChord/pull/43) | `cf7a5000` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47390260185) |
+| [#42 Lyrics presentation](https://github.com/kartik2005221/BitChord/pull/42) | `bffcf014` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47392314159) |
+| [#44 Lyrics data](https://github.com/kartik2005221/BitChord/pull/44) | `c91927dc` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47396357249) |
+| [#52 Liked downloads](https://github.com/kartik2005221/BitChord/pull/52) | `7037ddfb` | [Passed](https://github.com/kartik2005221/BitChord/actions/runs/47398759291) |
+| [#49 Radio](https://github.com/kartik2005221/BitChord/pull/49) | `6340b00d` | Pending after the 00:31 IST merge |
+
+Next is the evidence #55. Wait for each master run before the next merge. The combined tree already merged the feature changes in that order without conflicts. [Candidate evidence](SMOKE_CHECKLIST.md#combined-appimage-observations)

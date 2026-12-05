@@ -1,0 +1,18 @@
+{
+  "youtube-header": {
+    "passed": true,
+    "seconds_visible": 2.007
+  },
+  "album-header": {
+    "passed": true,
+    "seconds_visible": 2.011
+  },
+  "spotify-header": {
+    "passed": true,
+    "seconds_visible": 2.006
+  },
+  "song-row": {
+    "passed": true,
+    "seconds_visible": 2.005
+  }
+}

@@ -50,6 +50,15 @@ Release asset byte lengths came from HTTP Content-Range. That release is older t
 
 As a second check, the published RPM and Windows portable ZIP matched their release SHA-256 sums. Recompressing the same RPM payload with and without the models saved **22,709,756 bytes**. Re-encoding the portable ZIP’s app-JAR entry with and without them saved **22,709,945 bytes**. Both are paired payload measurements, before installer/signing overhead.
 
+For the final comparison, both copies started from the verified `v1.13.0-beta.1` release packages at `6193f2ce`. The Linux pair uses the same repository AppImage packager and flags. The Windows pair uses the same ZIP writer and DEFLATE level 5. The only content removed was `beat_this_final0_q8.onnx` and `vocals_umxhq_int8.onnx` from the desktop JAR. Extracted size counts regular-file bytes, including the compressed JAR as installed. [Beta.1 packages](https://github.com/kartik2005221/BitChord/releases/tag/v1.13.0-beta.1)
+
+| Format | Package with models | Package without models | Package saving | Extracted with / without |
+| --- | ---: | ---: | ---: | ---: |
+| Linux AppImage | 346,032,632 B | 323,324,408 B | 22,708,224 B (6.56%) | 499,625,746 / 476,895,269 B |
+| Windows portable ZIP | 341,501,791 B | 318,791,664 B | 22,710,127 B (6.65%) | 473,454,137 / 450,723,660 B |
+
+**Part A decision.** Skip lazy model delivery. The saving is about 21.7 MiB per download and about 4.5–4.8% of the extracted package. Keeping the weights bundled lets someone enable AutoMix offline and avoids a first-use download that would need its own hosting, verification and recovery. The Windows comparison covers the portable ZIP. MSI and setup executable sizes have not been measured as paired builds.
+
 The original v1.10 model assets match the embedded bytes. Beat This! SHA-256 is `7801f9c1adfd5ff193f37ececa3320bf1fda1ddee2bf7de341cea4c25ffd0acd`. UMXHQ SHA-256 is `a2be987b55a29bc149d3a6ae99b08175d81f85ee292a8ea21f96c3a473bc94cb`. Upstream identifies these two exports as MIT. Beat This! explicitly licenses its published weights under MIT. Open-Unmix distinguishes UMXHQ from the noncommercial UMXL weights. Carry the matching notices and export provenance in the versioned manifest. Use immutable release URLs, byte bounds and digest checks for existing and freshly received files. Upstream follows a latest-release URL and accepts a cached file by length alone. Stage atomically, support retry after interrupted/partial fetch, and reuse a valid existing model on upgrade. Current CI asserts models are embedded. Replace that assertion only with packaged-model absence, native loading, first-enable download, real inference and offline fallback checks. [Upstream weights][weights] · [Beat This! license][beat] · [Open-Unmix checkpoints][umx]
 
 ## Gate A1 delivery order

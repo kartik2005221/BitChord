@@ -1,0 +1,6 @@
+Part A review AppImage playing 48 kHz, signed 16-bit stereo PCM in an isolated Xvfb session.
+Input: 440 Hz sine waves in opposite phase with peak magnitude 30,000.
+Measured at the clocked Java Sound sink after five and ten seconds of playback.
+Spatial audio false: PCM peaks [29999, 29999].
+Spatial audio true: PCM peaks [32275, 32275].
+The expected limiter ceiling in 16-bit PCM is 0.985 × 32,767, which rounds to 32,275.

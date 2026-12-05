@@ -1,0 +1,10 @@
+Packaged Linux AppImage, local health server, signed-out profile with a synthetic track selected.
+
+Startup, including a saved legacy auto-check setting, made zero requests to the test server.
+Open the dialog:
+11:48:33 GET /healthz 503
+11:48:36 GET /healthz 503
+11:48:38 GET /healthz 200
+Click Test:
+11:48:39 GET /healthz 503
+Close the dialog. No further requests in the next six seconds.

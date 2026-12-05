@@ -1,5 +1,9 @@
 # Desktop v2 decision log
 
+## Part A AutoMix distribution
+
+Keep the two AutoMix weights bundled. Matched beta.1 packages saved 6.56% on Linux AppImage and 6.65% on Windows portable ZIP without the weights. Keeping first-use AutoMix available offline takes priority over that saving. [Package measurements](UPSTREAM_PORT.md#automix-footprint-and-distribution)
+
 ## Gate A0
 
 | Decision or proposed default | Reason and consequence |
